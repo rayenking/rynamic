@@ -18,10 +18,10 @@ const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Ne
 
 /** Pieces of the recording (public/take.mp4, seconds) with their captions. */
 const clips = [
-  { from: 0.9, to: 7.0, title: "Notifications, in the island", sub: "Open them, reply, or close them without leaving your work." },
-  { from: 8.0, to: 16.6, title: "Everything one click away", sub: "History, file shelf, quick tools and settings." },
-  { from: 17.8, to: 23.6, title: "Live activities", sub: "Charging, volume, brightness, audio devices and more." },
-  { from: 24.6, to: 28.2, title: "Timers, like on iPhone", sub: "Grows for a moment, then settles into the pill." },
+  { from: 2.2, to: 8.4, title: "Notifications, in the island", sub: "Open them, reply, or close them without leaving your work." },
+  { from: 9.7, to: 18.3, title: "Everything one click away", sub: "History, file shelf, quick tools and settings." },
+  { from: 19.7, to: 25.0, title: "Live activities", sub: "Charging, volume, brightness, audio devices and more." },
+  { from: 26.4, to: 30.0, title: "Timers, like on iPhone", sub: "Grows for a moment, then settles into the pill." },
 ];
 
 /** Fade the recording's edges into the background. */

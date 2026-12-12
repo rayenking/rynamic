@@ -190,7 +190,7 @@ Pick one mode:
 
 Diagnostic log: `~/Library/Logs/Rynamic.log`.
 
-## Screenshots and demo video
+## Demo mode
 
 The screenshots and the video are made from the real app in **demo mode**, which ignores
 real notifications and shows sample ones:
@@ -211,23 +211,11 @@ osascript -l JavaScript -e 'ObjC.import("Foundation");
 `shoot:<path>` saves a screenshot of the island and `record:<path>:<seconds>:<w>:<h>`
 records the top of the screen. Both need Screen Recording permission for Rynamic.
 
-The video is edited with [Remotion](https://www.remotion.dev) in [`docs/video`](docs/video):
-
-```sh
-cd docs/video
-npm install
-npm run studio   # preview and edit
-npm run render   # out/rynamic-demo.mp4
-npm run gif      # out/rynamic-demo.gif (needs ffmpeg)
-```
-
 ## License
 
 Rynamic is released under the [MIT License](LICENSE).
 
-Third-party code and tools:
+Third-party code:
 - [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) by Jonas van den
   Berg and contributors, with changes from the ejbills fork, BSD 3-Clause License (`Vendor/MediaRemoteAdapter`, `Resources/mediaremote-run.pl`,
   `Sources/Rynamic/Media`). Used for Now Playing.
-- The demo video is made with [Remotion](https://www.remotion.dev) (see its license for
-  commercial use); it is not part of the app.
