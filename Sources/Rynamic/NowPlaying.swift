@@ -1,0 +1,193 @@
+import AppKit
+import SwiftUI
+
+/// What's playing (Music, Spotify, browsers, etc) through MediaRemoteAdapter.
+final class NowPlaying: ObservableObject {
+    static let shared = NowPlaying()
+
+    @Published private(set) var title = ""
+    @Published private(set) var artist = ""
+    @Published private(set) var artwork: NSImage?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var bundleID = ""
+    /// Position when the last info arrived + when that was.
+    private var elapsedAt: Double = 0
+    private var stamp = Date()
+    private var rate: Double = 1
+
+    private let controller = MediaController()
+    private var started = false
+
+    var hasTrack: Bool { !title.isEmpty }
+
+    func start() {
+        guard !started, UserDefaults.standard.bool(forKey: "nowPlaying") else { return }
+        started = true
+        controller.onTrackInfoReceived = { [weak self] info in self?.apply(info) }
+        controller.onListenerTerminated = { [weak self] in
+            Log.write("now playing: listener stopped, restarting")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.controller.startListening() }
+        }
+        controller.startListening()
+        Log.write("now playing: started")
+    }
+
+    func stop() {
+        guard started else { return }
+        started = false
+        controller.onListenerTerminated = nil
+        controller.stopListening()
+        apply(nil)
+    }
+
+    private func apply(_ info: TrackInfo?) {
+        guard let p = info?.payload, let t = p.title, !t.isEmpty else {
+            withAnimation(NotchView.morph) { title = ""; isPlaying = false }
+            return
+        }
+        let changed = t != title
+        withAnimation(NotchView.morph) {
+            title = t
+            artist = p.artist ?? p.album ?? ""
+            isPlaying = p.isPlaying ?? false
+        }
+        if let a = p.artwork { artwork = a } else if changed { artwork = nil }
+        duration = (p.durationMicros ?? 0) / 1_000_000
+        elapsedAt = (p.elapsedTimeMicros ?? 0) / 1_000_000
+        stamp = p.timestampEpochMicros.map { Date(timeIntervalSince1970: $0 / 1_000_000) } ?? Date()
+        rate = p.playbackRate ?? 1
+        bundleID = p.bundleIdentifier ?? ""
+    }
+
+    func elapsed(at now: Date) -> Double {
+        let e = elapsedAt + (isPlaying ? now.timeIntervalSince(stamp) * max(rate, 0) : 0)
+        return duration > 0 ? min(max(0, e), duration) : max(0, e)
+    }
+
+    func toggle() { controller.togglePlayPause() }
+    func next() { controller.nextTrack() }
+    func previous() { controller.previousTrack() }
+    func seek(_ seconds: Double) {
+        controller.setTime(seconds: seconds)
+        elapsedAt = seconds
+        stamp = Date()
+    }
+
+    func openApp() {
+        guard !bundleID.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: .init())
+    }
+
+    static func time(_ t: Double) -> String {
+        let s = Int(t)
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// Album artwork (or the player app's icon if there is none).
+struct Artwork: View {
+    @ObservedObject var np = NowPlaying.shared
+    let size: CGFloat
+    var body: some View {
+        Group {
+            if let a = np.artwork {
+                Image(nsImage: a).resizable().aspectRatio(contentMode: .fill)
+            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: np.bundleID) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+            } else {
+                Image(systemName: "music.note").resizable().scaledToFit().padding(size * 0.25)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+    }
+}
+
+/// Small equalizer bars (moving while music plays).
+struct Equalizer: View {
+    let color: Color
+    let playing: Bool
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.12, paused: !playing)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 1.5) {
+                ForEach(0..<4, id: \.self) { i in
+                    let h = playing ? 0.35 + 0.65 * abs(sin(t * (2.2 + Double(i) * 0.9) + Double(i))) : 0.3
+                    Capsule().fill(color).frame(width: 2, height: 12 * h)
+                }
+            }
+            .frame(height: 12)
+        }
+    }
+}
+
+/// Full player on the Home tab.
+struct NowPlayingCard: View {
+    let fg: Color
+    @ObservedObject var np = NowPlaying.shared
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Artwork(size: 76)
+                .onTapGesture { np.openApp() }
+                .help("Open player app")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(np.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text(np.artist).font(.system(size: 12)).foregroundStyle(fg.opacity(0.6)).lineLimit(1)
+                TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                    let e = np.elapsed(at: ctx.date)
+                    VStack(spacing: 2) {
+                        SeekBar(fg: fg, value: np.duration > 0 ? e / np.duration : 0) { f in np.seek(f * np.duration) }
+                        HStack {
+                            Text(NowPlaying.time(e))
+                            Spacer()
+                            Text(np.duration > 0 ? NowPlaying.time(np.duration) : "")
+                        }
+                        .font(.system(size: 10, weight: .medium)).monospacedDigit().foregroundStyle(fg.opacity(0.55))
+                    }
+                }
+                HStack(spacing: 22) {
+                    control("backward.fill", 13) { np.previous() }
+                    control(np.isPlaying ? "pause.fill" : "play.fill", 18) { np.toggle() }
+                    control("forward.fill", 13) { np.next() }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func control(_ symbol: String, _ size: CGFloat, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold))
+                .frame(width: 26, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Progress bar that can be clicked / dragged to seek.
+struct SeekBar: View {
+    let fg: Color
+    let value: Double
+    let onSeek: (Double) -> Void
+    @State private var drag: Double?
+
+    var body: some View {
+        GeometryReader { g in
+            let v = drag ?? value
+            ZStack(alignment: .leading) {
+                Capsule().fill(fg.opacity(0.18))
+                Capsule().fill(fg).frame(width: max(3, g.size.width * v))
+            }
+            .frame(height: drag == nil ? 4 : 6)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { drag = min(max(0, $0.location.x / g.size.width), 1) }
+                .onEnded { _ in if let d = drag { onSeek(d) }; drag = nil })
+        }
+        .frame(height: 10)
+        .animation(.easeOut(duration: 0.12), value: drag == nil)
+    }
+}

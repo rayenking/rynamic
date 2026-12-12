@@ -1,0 +1,441 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+struct SettingsView: View {
+    var onAccessGranted: () -> Void = {}
+    var onTest: () -> Void = {}
+
+    var body: some View {
+        TabView {
+            GeneralTab(onAccessGranted: onAccessGranted)
+                .tabItem { Label("General", systemImage: "gearshape") }
+            NotificationsTab()
+                .tabItem { Label("Notifications", systemImage: "bell.badge") }
+            AppsTab()
+                .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
+            IslandTab(onTest: onTest)
+                .tabItem { Label("Island", systemImage: "capsule") }
+        }
+        .frame(width: 560, height: 560)
+    }
+}
+
+// MARK: - General
+
+private struct GeneralTab: View {
+    var onAccessGranted: () -> Void
+    @State private var hasAccess = NotificationWatcher.hasAccess()
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        Form {
+            Section("Permissions") {
+                HStack {
+                    StatusIcon(ok: hasAccess)
+                    Text(hasAccess ? "Full Disk Access granted" : "Full Disk Access is needed to read notifications")
+                    Spacer()
+                    if !hasAccess {
+                        Button("Open Settings") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                        }
+                        Button("Check again") {
+                            hasAccess = NotificationWatcher.hasAccess()
+                            if hasAccess { onAccessGranted() }
+                        }
+                    }
+                }
+            }
+            Section {
+                Toggle("Open at login", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, on in
+                        do {
+                            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                        } catch {
+                            launchAtLogin = SMAppService.mainApp.status == .enabled
+                        }
+                    }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Notifications
+
+private struct NotificationsTab: View {
+    @AppStorage("readBanners") private var readBanners = false
+    @AppStorage("hideNativeBanner") private var hideNativeBanner = false
+    @AppStorage("hiddenBannerMinutes") private var hiddenBannerMinutes = 15
+    @AppStorage("restartNCOnLaunch") private var restartNCOnLaunch = false
+    @State private var axTrusted = BannerReader.isTrusted()
+    @State private var summarize = NCPrefs.summarizeEnabled
+    @State private var restarted = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Read system banners (instant)", isOn: $readBanners)
+                    .onChange(of: readBanners) { _, on in
+                        if on && !BannerReader.isTrusted() { _ = BannerReader.isTrusted(prompt: true) }
+                        axTrusted = BannerReader.isTrusted()
+                    }
+                if readBanners {
+                    HStack {
+                        StatusIcon(ok: axTrusted)
+                        Text(axTrusted ? "Accessibility access granted" : "Accessibility access is needed")
+                        Spacer()
+                        if !axTrusted {
+                            Button("Open Settings") {
+                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                            }
+                            Button("Check again") { axTrusted = BannerReader.isTrusted() }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle("Hide system banners", isOn: $hideNativeBanner)
+                        Text("macOS banners are moved off screen instead of closed, so Open and Reply in the island keep working without opening Notification Center. For chat apps, set Alert Style to Persistent so the banner stays around until you reply.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if hideNativeBanner {
+                            Picker("Close hidden banners after", selection: $hiddenBannerMinutes) {
+                                Text("5 minutes").tag(5)
+                                Text("15 minutes").tag(15)
+                                Text("1 hour").tag(60)
+                                Text("Never").tag(0)
+                            }
+                            .padding(.top, 4)
+                            Text("System banners are closed when their notification finishes in the island (which also removes it from Notification Center). This limit is a fallback for banners the island never showed.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.leading, 16)
+                }
+            } header: {
+                Text("Speed")
+            } footer: {
+                Text("Reads text straight from macOS banners as they appear, so the island does not wait for the database (about 5 s). Keep system banners on for apps you want read instantly.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Apple Intelligence notification summaries", isOn: $summarize)
+                    .onChange(of: summarize) { _, on in
+                        if on != NCPrefs.summarizeEnabled { NCPrefs.setSummarize(on) }
+                    }
+                Button("Open Notifications in System Settings") { NCPrefs.openSettings(for: nil) }
+            } header: {
+                Text("Apple Intelligence")
+            } footer: {
+                Text("When on, macOS waits about 1.8 s to summarize a notification before showing it. If this toggle has no effect, turn off \"Summarize Notifications\" with the button above.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section("Notification Center") {
+                Toggle("Restart Notification Center when Rynamic opens", isOn: $restartNCOnLaunch)
+                HStack {
+                    Button("Restart Notification Center now") {
+                        NCPrefs.restartNotificationCenter()
+                        restarted = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { restarted = false }
+                    }
+                    if restarted { Text("Done ✓").foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            axTrusted = BannerReader.isTrusted()
+            summarize = NCPrefs.summarizeEnabled
+        }
+    }
+}
+
+// MARK: - Apps
+
+private struct AppsTab: View {
+    @State private var apps: [NotifApp] = []
+    @State private var query = ""
+
+    private var filtered: [NotifApp] {
+        query.isEmpty ? apps : apps.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.bundleID.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SetupGuide()
+            HStack {
+                TextField("Search apps", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                Button {
+                    apps = NCPrefs.apps()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("Reload")
+            }
+            List(filtered) { app in
+                HStack(spacing: 10) {
+                    Image(nsImage: app.icon)
+                        .resizable()
+                        .frame(width: 24, height: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(app.name)
+                        Text(app.bundleID).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(app.styleName)
+                        .font(.caption)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(app.style == 0 ? Color.green.opacity(0.2) : Color.secondary.opacity(0.15)))
+                        .help("Style from the macOS settings file (may be inaccurate on macOS 26)")
+                    Button("Configure") { NCPrefs.openSettings(for: app.bundleID) }
+                }
+                .padding(.vertical, 2)
+            }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+        }
+        .padding(16)
+        .onAppear { apps = NCPrefs.apps() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            apps = NCPrefs.apps()
+        }
+    }
+}
+
+// MARK: - Island
+
+private struct IslandTab: View {
+    var onTest: () -> Void
+    @AppStorage("displaySeconds") private var displaySeconds = 5.0
+    @AppStorage("historyMinutes") private var historyMinutes = 1
+    @AppStorage("islandStyle") private var islandStyle = "notch"
+    @AppStorage("screenshotMode") private var screenshotMode = "file"
+    @AppStorage("idleShowBattery") private var idleShowBattery = false
+    @AppStorage("idleShowBatteryPercent") private var idleShowBatteryPercent = true
+    @AppStorage("idleShowClock") private var idleShowClock = false
+    @AppStorage("idleShowDate") private var idleShowDate = false
+    @AppStorage("idleShowCount") private var idleShowCount = false
+    @AppStorage("idleWidth") private var idleWidth = 130.0
+    @AppStorage("idleHeight") private var idleHeight = Double(NSStatusBar.system.thickness)
+    @AppStorage("logoSize") private var logoSize = 10.0
+    @AppStorage(IslandColors.modeKey) private var colorMode = "reverse"
+    @AppStorage(IslandColors.customKey) private var customColor = IslandColors.defaultCustom
+    @AppStorage(IslandColors.savedKey) private var savedColors = ""
+    @AppStorage("showIdleIsland") private var showIdleIsland = true
+    @AppStorage("hideInFullscreen") private var hideInFullscreen = false
+    @AppStorage("notifInFullscreen") private var notifInFullscreen = true
+    @AppStorage("nowPlaying") private var nowPlaying = true
+    @AppStorage("nowPlayingPill") private var nowPlayingPill = true
+    @AppStorage("homeCalendar") private var homeCalendar = true
+    @AppStorage("homeMirror") private var homeMirror = true
+    @AppStorage("tabHome") private var tabHome = true
+    @AppStorage("tabNotifs") private var tabNotifs = true
+    @AppStorage("tabShelf") private var tabShelf = true
+    @AppStorage("tabMenu") private var tabMenu = true
+    @AppStorage("headerControls") private var headerControls = true
+    @AppStorage("hoverExpand") private var hoverExpand = false
+    @AppStorage("hapticFeedback") private var hapticFeedback = true
+    @AppStorage("hudEnabled") private var hudEnabled = true
+    @AppStorage("hudReplaceSystem") private var hudReplaceSystem = false
+    @AppStorage("laCharging") private var laCharging = true
+    @AppStorage("laDevice") private var laDevice = true
+    @AppStorage("laUnlock") private var laUnlock = true
+    @AppStorage("laUnplug") private var laUnplug = true
+    @AppStorage("laFullCharge") private var laFullCharge = true
+    @AppStorage("laLowBattery") private var laLowBattery = true
+    @AppStorage("laLowPower") private var laLowPower = true
+    @AppStorage("laMute") private var laMute = true
+    @AppStorage("laCapsLock") private var laCapsLock = true
+    @AppStorage("laGame") private var laGame = true
+
+    var body: some View {
+        Form {
+            Section("Color") {
+                Picker("Island color", selection: $colorMode) {
+                    Text("Reverse of system").tag("reverse")
+                    Text("Match system").tag("system")
+                    Text("Custom").tag("custom")
+                }
+                if colorMode == "custom" {
+                    HStack {
+                        ColorPicker("Custom color", selection: Binding(
+                            get: { Color(hex: customColor) },
+                            set: { customColor = $0.hex }
+                        ), supportsOpacity: false)
+                        Button("Save") {
+                            var list = IslandColors.saved(savedColors)
+                            if !list.contains(customColor) { list.append(customColor) }
+                            savedColors = list.joined(separator: ",")
+                        }
+                    }
+                    let list = IslandColors.saved(savedColors)
+                    if !list.isEmpty {
+                        HStack(spacing: 8) {
+                            Text("Saved")
+                            Spacer()
+                            ForEach(list, id: \.self) { hex in
+                                Circle()
+                                    .fill(Color(hex: hex))
+                                    .frame(width: 20, height: 20)
+                                    .overlay(Circle().stroke(Color.primary.opacity(hex == customColor ? 0.9 : 0.15),
+                                                             lineWidth: hex == customColor ? 2 : 1))
+                                    .help("\(hex) — click to use, right-click to remove")
+                                    .onTapGesture { customColor = hex }
+                                    .contextMenu {
+                                        Button("Remove \(hex)") {
+                                            savedColors = list.filter { $0 != hex }.joined(separator: ",")
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+            Section("Home") {
+                Toggle("Now Playing", isOn: $nowPlaying)
+                Toggle("Show music in the idle island", isOn: $nowPlayingPill)
+                    .disabled(!nowPlaying).padding(.leading, 16)
+            }
+            Section {
+                Toggle("Home", isOn: $tabHome)
+                Toggle("Notifications", isOn: $tabNotifs)
+                Toggle("Shelf (files)", isOn: $tabShelf)
+                Toggle("Calendar", isOn: $homeCalendar)
+                Toggle("Camera mirror", isOn: $homeMirror)
+                Toggle("Menu", isOn: $tabMenu)
+                Toggle("Volume & brightness icons", isOn: $headerControls)
+            } header: {
+                Text("Island icons")
+            } footer: {
+                Text("Settings is always shown. Hiding Shelf also turns off dropping files on the island.")
+            }
+            Section("Behavior") {
+                Toggle("Open on hover", isOn: $hoverExpand)
+                Toggle("Haptic feedback", isOn: $hapticFeedback)
+            }
+            Section("Live activities") {
+                Toggle("Charging", isOn: $laCharging)
+                Toggle("Charger unplugged", isOn: $laUnplug)
+                Toggle("Fully charged", isOn: $laFullCharge)
+                Toggle("Low battery (20%, 10%, 5%)", isOn: $laLowBattery)
+                Toggle("Low Power Mode on / off", isOn: $laLowPower)
+                Toggle("Audio device connected / disconnected", isOn: $laDevice)
+                Toggle("Mute / unmute", isOn: $laMute)
+                Toggle("Caps Lock", isOn: $laCapsLock)
+                Toggle("Game opened (Game Mode)", isOn: $laGame)
+                Toggle("Screen unlocked", isOn: $laUnlock)
+                Toggle("Volume & brightness HUD", isOn: $hudEnabled)
+                Toggle("Replace the macOS HUD (needs Accessibility)", isOn: $hudReplaceSystem)
+                    .disabled(!hudEnabled).padding(.leading, 16)
+            }
+            Section("Menu") {
+                Picker("Screenshot", selection: $screenshotMode) {
+                    Text("Save to file").tag("file")
+                    Text("Copy to clipboard").tag("clipboard")
+                    Text("Save and copy").tag("both")
+                }
+            }
+            Section("When idle, show") {
+                Toggle("Battery", isOn: $idleShowBattery)
+                Toggle("Battery percentage", isOn: $idleShowBatteryPercent)
+                    .disabled(!idleShowBattery).padding(.leading, 16)
+                Toggle("Clock", isOn: $idleShowClock)
+                Toggle("Date", isOn: $idleShowDate)
+                Toggle("Notification count", isOn: $idleShowCount)
+            }
+            Section("Appearance") {
+                Picker("Style", selection: $islandStyle) {
+                    Text("Notch (attached to the top)").tag("notch")
+                    Text("Dynamic Island (floating)").tag("island")
+                }
+                Toggle("Show the island when idle", isOn: $showIdleIsland)
+                Toggle("Hide the island in fullscreen apps", isOn: $hideInFullscreen)
+                Toggle("Still show notifications in fullscreen", isOn: $notifInFullscreen)
+                    .disabled(!hideInFullscreen)
+                    .padding(.leading, 16)
+                HStack {
+                    Text("Idle width")
+                    Slider(value: $idleWidth, in: 80...260, step: 2)
+                    Text("\(Int(idleWidth)) pt").monospacedDigit().frame(width: 50)
+                }
+                HStack {
+                    Text("Idle height")
+                    Slider(value: $idleHeight, in: 14...40, step: 1)
+                    Text("\(Int(idleHeight)) pt").monospacedDigit().frame(width: 50)
+                    Button("Reset") { idleHeight = Double(NSStatusBar.system.thickness); idleWidth = 130 }
+                        .help("Reset to 130 pt wide and menu bar height")
+                }
+                HStack {
+                    Text("Logo size")
+                    Slider(value: $logoSize, in: 0...18, step: 1)
+                    Text(logoSize == 0 ? "off" : "\(Int(logoSize)) pt").monospacedDigit().frame(width: 50)
+                }
+                HStack {
+                    Text("Display time")
+                    Slider(value: $displaySeconds, in: 2...15, step: 1)
+                    Text("\(Int(displaySeconds)) s").monospacedDigit().frame(width: 50)
+                }
+                Picker("Clear history after", selection: $historyMinutes) {
+                    Text("1 minute").tag(1)
+                    Text("5 minutes").tag(5)
+                    Text("15 minutes").tag(15)
+                    Text("1 hour").tag(60)
+                    Text("Never").tag(0)
+                }
+                Button("Send test notification", action: onTest)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct StatusIcon: View {
+    let ok: Bool
+    var body: some View {
+        Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+            .foregroundStyle(ok ? .green : .orange)
+    }
+}
+
+/// Per-app notification setup guide for System Settings (macOS 26).
+private struct SetupGuide: View {
+    @State private var expanded = true
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
+                GridRow {
+                    Text("Setting").bold()
+                    Text("🧹 Clean").bold()
+                    Text("⚡ Instant").bold()
+                }
+                Divider().gridCellUnsizedAxes(.horizontal)
+                row("Desktop", "☐ off", "☑ on")
+                row("Notification Center", "☑ required", "☑ required")
+                row("Lock Screen", "any", "any")
+                row("Alert Style", "any", "Persistent (chat)")
+                row("Show previews", "Default / Always", "Default / Always")
+                row("Notification grouping", "any", "any")
+                row("Summarize notifications", "☐ off", "☐ off")
+            }
+            .font(.callout)
+            .padding(.vertical, 4)
+            Text("**Clean**: macOS banners never appear, only Rynamic (about 5 s delay while it waits for the database). **Instant**: turn on \"Read system banners\" in the Notifications tab; Rynamic reads banners as they appear and can hide them. **Notification Center must be checked**, Rynamic reads from it. Don't set Show previews to **Never**, or message text can't be read. Click **Configure** to open the app's page in System Settings.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } label: {
+            Text("How to set up notifications per app").font(.headline)
+        }
+    }
+
+    private func row(_ a: String, _ b: String, _ c: String) -> some View {
+        GridRow {
+            Text(a)
+            Text(b).foregroundStyle(.secondary)
+            Text(c).foregroundStyle(.secondary)
+        }
+    }
+}

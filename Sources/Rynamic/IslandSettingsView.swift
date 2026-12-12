@@ -1,0 +1,345 @@
+import SwiftUI
+
+/// Compact settings right inside the island. All controls are drawn by hand so they
+/// match any island color. The full settings stay in a separate window.
+struct IslandSettingsView: View {
+    let fg: Color
+    let bg: Color
+    let openFull: () -> Void
+
+    @AppStorage("islandStyle") private var islandStyle = "notch"
+    @AppStorage(IslandColors.modeKey) private var colorMode = "reverse"
+    @AppStorage(IslandColors.customKey) private var customColor = IslandColors.defaultCustom
+    @AppStorage(IslandColors.savedKey) private var savedColors = ""
+    @AppStorage("idleWidth") private var idleWidth = 130.0
+    @AppStorage("idleHeight") private var idleHeight = Double(NSStatusBar.system.thickness)
+    @AppStorage("logoSize") private var logoSize = 10.0
+    @AppStorage("tabIconSize") private var tabIconSize = 13.0
+    @AppStorage("idleShowBattery") private var idleShowBattery = false
+    @AppStorage("idleShowBatteryPercent") private var idleShowBatteryPercent = true
+    @AppStorage("idleShowClock") private var idleShowClock = false
+    @AppStorage("idleShowDate") private var idleShowDate = false
+    @AppStorage("idleShowCount") private var idleShowCount = false
+    @AppStorage("screenshotMode") private var screenshotMode = "file"
+    @AppStorage("laCharging") private var laCharging = true
+    @AppStorage("laDevice") private var laDevice = true
+    @AppStorage("laUnlock") private var laUnlock = true
+    @AppStorage("laUnplug") private var laUnplug = true
+    @AppStorage("laFullCharge") private var laFullCharge = true
+    @AppStorage("laLowBattery") private var laLowBattery = true
+    @AppStorage("laLowPower") private var laLowPower = true
+    @AppStorage("laMute") private var laMute = true
+    @AppStorage("laCapsLock") private var laCapsLock = true
+    @AppStorage("laGame") private var laGame = true
+    @AppStorage("readBanners") private var readBanners = false
+    @AppStorage("hideNativeBanner") private var hideNativeBanner = false
+    @AppStorage("hideInFullscreen") private var hideInFullscreen = false
+    @AppStorage("displaySeconds") private var displaySeconds = 5.0
+    @AppStorage("historyMinutes") private var historyMinutes = 1
+    @AppStorage("nowPlaying") private var nowPlaying = true
+    @AppStorage("nowPlayingPill") private var nowPlayingPill = true
+    @AppStorage("hudEnabled") private var hudEnabled = true
+    @AppStorage("hudReplaceSystem") private var hudReplaceSystem = false
+    @AppStorage("hoverExpand") private var hoverExpand = false
+    @AppStorage("hapticFeedback") private var hapticFeedback = true
+    @AppStorage("homeCalendar") private var homeCalendar = true
+    @AppStorage("homeMirror") private var homeMirror = true
+    @AppStorage("tabHome") private var tabHome = true
+    @AppStorage("tabNotifs") private var tabNotifs = true
+    @AppStorage("tabShelf") private var tabShelf = true
+    @AppStorage("tabMenu") private var tabMenu = true
+    @AppStorage("headerControls") private var headerControls = true
+
+    private static let presets = ["#1C1C1E", "#F5F5F7", "#5E5CE6", "#0A84FF", "#30D158", "#FF9F0A", "#FF375F"]
+
+    /// Settings pages, picked from the bar at the top (no long scrolling).
+    private static let pages: [(String, String)] = [("Style", "style"), ("Size", "size"), ("Idle", "idle"), ("Icons", "icons"), ("Alerts", "notifs"), ("Live", "live"), ("More", "more")]
+    @AppStorage("islandSettingsPage") private var page = "style"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Segments(fg: fg, selection: $page, options: Self.pages)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    pageContent
+                }
+                .padding(.bottom, 2)
+            }
+            .frame(maxHeight: 250)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                chipButton("All settings", "slider.horizontal.3", action: openFull)
+                Spacer()
+                chipButton("Quit", "power") { NSApp.terminate(nil) }
+            }
+        }
+        .foregroundStyle(fg)
+        .animation(.easeOut(duration: 0.15), value: page)
+    }
+
+    @ViewBuilder private var pageContent: some View {
+        switch page {
+            case "style":
+                    card("Appearance") {
+                        line("Style") {
+                            Segments(fg: fg, selection: $islandStyle,
+                                     options: [("Notch", "notch"), ("Island", "island")])
+                        }
+                        line("Color") {
+                            Segments(fg: fg, selection: $colorMode,
+                                     options: [("Reverse", "reverse"), ("System", "system"), ("Custom", "custom")])
+                        }
+                        swatches
+                    }
+            case "size":
+                    card("Size") {
+                        line("Width") { ValueSlider(fg: fg, value: $idleWidth, range: 80...260, step: 2, unit: "pt") }
+                        line("Height") { ValueSlider(fg: fg, value: $idleHeight, range: 14...40, step: 1, unit: "pt") }
+                        line("Logo") { ValueSlider(fg: fg, value: $logoSize, range: 0...18, step: 1, unit: "pt", zeroLabel: "off") }
+                        line("Tab icons") { ValueSlider(fg: fg, value: $tabIconSize, range: 10...20, step: 1, unit: "pt") }
+                    }
+            case "idle":
+                    card("When idle, show") {
+                        line("Battery") { Switch(fg: fg, bg: bg, isOn: $idleShowBattery) }
+                        line("Battery percentage") { Switch(fg: fg, bg: bg, isOn: $idleShowBatteryPercent) }
+                            .disabled(!idleShowBattery).opacity(idleShowBattery ? 1 : 0.4)
+                        line("Clock") { Switch(fg: fg, bg: bg, isOn: $idleShowClock) }
+                        line("Date") { Switch(fg: fg, bg: bg, isOn: $idleShowDate) }
+                        line("Notification count") { Switch(fg: fg, bg: bg, isOn: $idleShowCount) }
+                        Text("If it doesn't fit, make the island wider under Size.")
+                            .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
+                    }
+                    card("Home") {
+                        line("Now Playing") { Switch(fg: fg, bg: bg, isOn: $nowPlaying) }
+                        line("Music in idle island") { Switch(fg: fg, bg: bg, isOn: $nowPlayingPill) }
+                            .disabled(!nowPlaying).opacity(nowPlaying ? 1 : 0.4)
+                    }
+            case "icons":
+                    card("Island icons") {
+                        line("Home") { Switch(fg: fg, bg: bg, isOn: $tabHome) }
+                        line("Notifications") { Switch(fg: fg, bg: bg, isOn: $tabNotifs) }
+                        line("Shelf (files)") { Switch(fg: fg, bg: bg, isOn: $tabShelf) }
+                        line("Calendar") { Switch(fg: fg, bg: bg, isOn: $homeCalendar) }
+                        line("Camera mirror") { Switch(fg: fg, bg: bg, isOn: $homeMirror) }
+                        line("Menu") { Switch(fg: fg, bg: bg, isOn: $tabMenu) }
+                        line("Volume & brightness icons") { Switch(fg: fg, bg: bg, isOn: $headerControls) }
+                    }
+            case "notifs":
+                    card("Notifications") {
+                        line("Read banners instantly") { Switch(fg: fg, bg: bg, isOn: $readBanners) }
+                        line("Hide system banners") { Switch(fg: fg, bg: bg, isOn: $hideNativeBanner) }
+                            .disabled(!readBanners).opacity(readBanners ? 1 : 0.4)
+                        line("Hide in fullscreen") { Switch(fg: fg, bg: bg, isOn: $hideInFullscreen) }
+                        line("Display time") {
+                            HStack(spacing: 6) {
+                                roundButton("minus") { displaySeconds = max(2, displaySeconds - 1) }
+                                Text("\(Int(displaySeconds)) s").font(.system(size: 11, weight: .semibold))
+                                    .monospacedDigit().frame(width: 40)
+                                roundButton("plus") { displaySeconds = min(15, displaySeconds + 1) }
+                            }
+                        }
+                        line("Clear history after") {
+                            Segments(fg: fg, selection: $historyMinutes,
+                                     options: [("1m", 1), ("5m", 5), ("15m", 15), ("1h", 60), ("∞", 0)])
+                        }
+                    }
+            case "live":
+                    card("Live activities") {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 8) {
+                            line("Charging") { Switch(fg: fg, bg: bg, isOn: $laCharging) }
+                            line("Unplugged") { Switch(fg: fg, bg: bg, isOn: $laUnplug) }
+                            line("Fully charged") { Switch(fg: fg, bg: bg, isOn: $laFullCharge) }
+                            line("Low battery") { Switch(fg: fg, bg: bg, isOn: $laLowBattery) }
+                            line("Low Power") { Switch(fg: fg, bg: bg, isOn: $laLowPower) }
+                            line("Audio device") { Switch(fg: fg, bg: bg, isOn: $laDevice) }
+                            line("Mute / unmute") { Switch(fg: fg, bg: bg, isOn: $laMute) }
+                            line("Caps Lock") { Switch(fg: fg, bg: bg, isOn: $laCapsLock) }
+                            line("Game Mode") { Switch(fg: fg, bg: bg, isOn: $laGame) }
+                            line("Unlocked") { Switch(fg: fg, bg: bg, isOn: $laUnlock) }
+                        }
+                    }
+            case "more":
+                    card("Volume & brightness") {
+                        line("Volume & brightness HUD") { Switch(fg: fg, bg: bg, isOn: $hudEnabled) }
+                        line("Replace system HUD") { Switch(fg: fg, bg: bg, isOn: $hudReplaceSystem) }
+                            .disabled(!hudEnabled).opacity(hudEnabled ? 1 : 0.4)
+                        if hudReplaceSystem {
+                            Text("Needs Accessibility. Rynamic handles the volume and brightness keys so the macOS HUD stays hidden.")
+                                .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
+                        }
+                    }
+                    card("Behavior") {
+                        line("Open on hover") { Switch(fg: fg, bg: bg, isOn: $hoverExpand) }
+                        line("Haptic feedback") { Switch(fg: fg, bg: bg, isOn: $hapticFeedback) }
+                    }
+                    card("Menu") {
+                        line("Screenshot") {
+                            Segments(fg: fg, selection: $screenshotMode,
+                                     options: [("Save", "file"), ("Clipboard", "clipboard"), ("Both", "both")])
+                        }
+                    }
+            default:
+                EmptyView()
+        }
+    }
+
+    // MARK: - Colors
+
+    private var swatches: some View {
+        let saved = IslandColors.saved(savedColors)
+        let all = Self.presets + saved.filter { !Self.presets.contains($0) }
+        return HStack(spacing: 7) {
+            ForEach(all, id: \.self) { hex in
+                Circle()
+                    .fill(Color(hex: hex))
+                    .frame(width: 18, height: 18)
+                    .overlay(Circle().strokeBorder(fg.opacity(0.35), lineWidth: 1))
+                    .overlay(Circle().strokeBorder(fg, lineWidth: 2).padding(-3)
+                        .opacity(colorMode == "custom" && customColor == hex ? 1 : 0))
+                    .contentShape(Circle())
+                    .onTapGesture { customColor = hex; colorMode = "custom" }
+                    .contextMenu {
+                        if saved.contains(hex) {
+                            Button("Remove color") { savedColors = saved.filter { $0 != hex }.joined(separator: ",") }
+                        }
+                    }
+            }
+            Spacer(minLength: 0)
+            ColorPicker("", selection: Binding(
+                get: { Color(hex: customColor) },
+                set: { customColor = $0.hex; colorMode = "custom" }
+            ), supportsOpacity: false)
+            .labelsHidden()
+            .frame(width: 26)
+            .help("Pick another color")
+            if colorMode == "custom" && !all.contains(customColor) {
+                roundButton("plus") { savedColors = (saved + [customColor]).joined(separator: ",") }
+                    .help("Save this color")
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    // MARK: - Layout
+
+    private func card<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 9.5, weight: .semibold)).kerning(0.6)
+                .foregroundStyle(fg.opacity(0.5))
+            content()
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fg.opacity(0.06)))
+    }
+
+    private func line<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 12)).lineLimit(1)
+            Spacer(minLength: 8)
+            content()
+        }
+        .frame(minHeight: 22)
+    }
+
+    private func roundButton(_ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 9, weight: .bold))
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(fg.opacity(0.12)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func chipButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Capsule().fill(fg.opacity(0.1)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Custom controls
+
+/// Capsule-shaped segmented picker.
+struct Segments<T: Hashable>: View {
+    let fg: Color
+    @Binding var selection: T
+    let options: [(String, T)]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let (label, tag) = options[i]
+                let on = selection == tag
+                Text(label)
+                    .font(.system(size: 11, weight: on ? .semibold : .regular))
+                    .foregroundStyle(fg.opacity(on ? 1 : 0.6))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Capsule().fill(fg.opacity(on ? 0.18 : 0)))
+                    .contentShape(Capsule())
+                    .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { selection = tag } }
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(fg.opacity(0.07)))
+    }
+}
+
+/// Small switch: on = island text color, knob = island background color.
+struct Switch: View {
+    let fg: Color
+    let bg: Color
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule().fill(isOn ? fg : fg.opacity(0.18)).frame(width: 32, height: 18)
+            Circle().fill(isOn ? bg : fg.opacity(0.85)).frame(width: 14, height: 14).padding(2)
+        }
+        .contentShape(Capsule())
+        .onTapGesture { if enabled { withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { isOn.toggle() } } }
+    }
+}
+
+/// Thin slider with the value on the right.
+struct ValueSlider: View {
+    let fg: Color
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let unit: String
+    var zeroLabel: String? = nil
+
+    private let width: CGFloat = 130
+
+    var body: some View {
+        HStack(spacing: 8) {
+            let frac = CGFloat((value - range.lowerBound) / (range.upperBound - range.lowerBound))
+            ZStack(alignment: .leading) {
+                Capsule().fill(fg.opacity(0.15)).frame(height: 4)
+                Capsule().fill(fg).frame(width: max(4, frac * width), height: 4)
+                Circle().fill(fg).frame(width: 12, height: 12)
+                    .offset(x: frac * (width - 12))
+            }
+            .frame(width: width, height: 16)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                let f = min(max(0, g.location.x / width), 1)
+                let raw = range.lowerBound + Double(f) * (range.upperBound - range.lowerBound)
+                value = (raw / step).rounded() * step
+            })
+            Text(value == 0 && zeroLabel != nil ? zeroLabel! : "\(Int(value)) \(unit)")
+                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .frame(width: 40, alignment: .trailing)
+        }
+    }
+}

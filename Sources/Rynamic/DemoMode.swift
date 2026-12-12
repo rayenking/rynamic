@@ -1,0 +1,130 @@
+import AppKit
+
+/// Demo mode for README screenshots: `open -a Rynamic --args --demo`.
+/// Real notifications are ignored and the island is driven by distributed notifications
+/// named "dev.rynamic.demo" whose object is a command, e.g.:
+///
+///     osascript -l JavaScript -e 'ObjC.import("Foundation");
+///       $.NSDistributedNotificationCenter.defaultCenter
+///         .postNotificationNameObjectUserInfoDeliverImmediately("dev.rynamic.demo", "open:home", $(), true)'
+///
+/// Commands: seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, timer:<seconds>, stoptimer, charging, volume,
+/// shoot:<path> (captures the island window; needs Screen Recording).
+enum DemoMode {
+    static let isOn = CommandLine.arguments.contains("--demo")
+    private static var observer: NSObjectProtocol?
+
+    static func start(model: NotchModel) {
+        guard isOn else { return }
+        Log.write("demo mode on")
+        observer = DistributedNotificationCenter.default().addObserver(
+            forName: .init("dev.rynamic.demo"), object: nil, queue: .main) { n in
+            guard let cmd = n.object as? String else { return }
+            run(cmd, model: model)
+        }
+    }
+
+    private static let samples: [(String, String, String)] = [
+        ("com.apple.MobileSMS", "Alex", "Lunch at 12? I found a new ramen place 🍜"),
+        ("com.apple.mail", "Design Weekly", "Issue #42: Small details that make interfaces feel alive"),
+        ("com.apple.iCal", "Standup", "Starts in 5 minutes · Room 3"),
+        ("com.apple.reminders", "Reminder", "Water the plants 🌱"),
+    ]
+
+    private static func item(_ i: Int, offset: TimeInterval = 0) -> NotifItem {
+        let (bundle, title, body) = samples[i % samples.count]
+        let (name, icon) = AppInfo.lookup(bundle)
+        return NotifItem(id: Int64(Date().timeIntervalSince1970 * 1000) + Int64(i), bundleID: bundle,
+                         appName: name, icon: icon, title: title, subtitle: "", body: body,
+                         date: Date().addingTimeInterval(-offset))
+    }
+
+    /// A plain dark window behind the island (covers the menu bar and other apps) for clean recordings.
+    private static var backdrop: NSWindow?
+
+    private static func setBackdrop(_ on: Bool) {
+        backdrop?.orderOut(nil)
+        backdrop = nil
+        guard on, let screen = NSScreen.main,
+              let panel = NSApp.windows.first(where: { $0 is NotchPanel }) else { return }
+        let f = screen.frame
+        let w = NSWindow(contentRect: NSRect(x: f.minX, y: f.maxY - 700, width: f.width, height: 700),
+                         styleMask: .borderless, backing: .buffered, defer: false)
+        w.level = NSWindow.Level(rawValue: panel.level.rawValue - 1)
+        w.ignoresMouseEvents = true
+        w.collectionBehavior = [.canJoinAllSpaces, .stationary]
+        let g = CAGradientLayer()
+        g.colors = [NSColor(calibratedRed: 0.07, green: 0.07, blue: 0.11, alpha: 1).cgColor,
+                    NSColor(calibratedRed: 0.13, green: 0.12, blue: 0.22, alpha: 1).cgColor]
+        g.startPoint = CGPoint(x: 0.5, y: 1)
+        g.endPoint = CGPoint(x: 0.5, y: 0)
+        let v = NSView()
+        v.wantsLayer = true
+        v.layer = g
+        w.contentView = v
+        w.orderFrontRegardless()
+        backdrop = w
+    }
+
+    private static func run(_ cmd: String, model: NotchModel) {
+        Log.write("demo: \(cmd)")
+        let parts = cmd.split(separator: ":").map(String.init)
+        switch parts.first ?? "" {
+        case "seed":
+            model.clearHistory()
+            model.history = (0..<samples.count).map { item($0, offset: Double($0) * 240) }
+        case "notify":
+            model.mode = .idle
+            model.enqueue([item(0)])
+            model.history = Array(model.history.dropFirst())   // keep the seeded list unchanged
+        case "detail":
+            model.tapIsland()
+        case "open":
+            let tab: IslandPage = switch parts.dropFirst().first ?? "" {
+            case "home": .home
+            case "shelf": .shelf
+            case "calendar": .calendar
+            case "mirror": .mirror
+            case "menu": .menu
+            case "settings": .settings
+            default: .notifs
+            }
+            model.mode = .history
+            model.tab = tab
+            model.hovering = true
+        case "close":
+            model.hovering = false
+            model.collapse()
+            if model.mode != .idle { model.dismiss() }
+        case "timer":
+            ActivityCenter.shared.startTimer(Double(parts.dropFirst().first ?? "") ?? 300)
+        case "stoptimer":
+            ActivityCenter.shared.stopTimer()
+        case "charging":
+            ActivityCenter.shared.show(.init(symbol: "bolt.fill", color: .init(hex: "#30D158"),
+                                             title: "Charging", detail: "82%", ring: 0.82), seconds: 6)
+        case "volume":
+            ActivityCenter.shared.showHUD(.init(kind: .volume, value: 0.6, muted: false))
+        case "backdrop":
+            setBackdrop(parts.dropFirst().first == "on")
+        case "record":
+            // record:<path>:<seconds>:<width>:<height> -> screen video of the top center.
+            guard parts.count >= 5, let secs = Int(parts[2]), let w = Double(parts[3]), let h = Double(parts[4]),
+                  let screen = NSScreen.main else { return }
+            let x = (screen.frame.width - w) / 2
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            p.arguments = ["-x", "-v", "-V", "\(secs)", "-R", "\(Int(x)),0,\(Int(w)),\(Int(h))", parts[1]]
+            try? p.run()
+        case "shoot":
+            // Only the island's own window, with a transparent background.
+            guard parts.count >= 2, let win = NSApp.windows.first(where: { $0 is NotchPanel }) else { return }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            p.arguments = ["-x", "-o", "-l", "\(win.windowNumber)", parts[1]]
+            try? p.run()
+        default:
+            break
+        }
+    }
+}

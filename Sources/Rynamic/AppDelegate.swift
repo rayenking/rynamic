@@ -1,0 +1,212 @@
+import AppKit
+import SwiftUI
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var notch: NotchController!
+    private let watcher = NotificationWatcher()
+    private var settingsWindow: NSWindow?
+    private let bannerReader = BannerReader()
+    private var recentKeys: [String: Date] = [:]
+    private var readerRetry: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: [
+            "showIdleIsland": true,
+            "notifInFullscreen": true,
+            BannerReader.cleanupKey: 15,
+            "historyMinutes": 1,
+            "laCharging": true,
+            "laDevice": true,
+            "laUnlock": true,
+            "laUnplug": true,
+            "laFullCharge": true,
+            "laLowBattery": true,
+            "laLowPower": true,
+            "laMute": true,
+            "laCapsLock": true,
+            "laGame": true,
+            "nowPlaying": true,
+            "nowPlayingPill": true,
+            "hudEnabled": true,
+            "hudReplaceSystem": false,
+            "hoverExpand": false,
+            "hapticFeedback": true,
+            "homeCalendar": true,
+            "homeMirror": true,
+            "tabHome": true,
+            "tabNotifs": true,
+            "tabShelf": true,
+            "tabMenu": true,
+            "headerControls": true,
+            "idleWidth": 130.0,
+            "idleHeight": Double(NSStatusBar.system.thickness),
+            "logoSize": 10.0,
+        ])
+        notch = NotchController()
+        notch.model.onOpenSettings = { [weak self] in self?.openSettings() }
+        DemoMode.start(model: notch.model)
+        ActivityCenter.shared.start()
+
+        watcher.onNew = { [weak self] items in self?.deliver(items) }
+        bannerReader.onBanner = { [weak self] item in self?.deliver([item]) }
+        bannerReader.islandShowsNotifs = { [weak self] in !(self?.notch.model.blockNotifs ?? false) }
+
+        let defaults = UserDefaults.standard
+        // The old "style None for all apps" feature has no effect on macOS 26: restore the original styles.
+        defaults.removeObject(forKey: "hideSystemBanners")
+        // "Close native banners" was replaced by "Hide native banners" (moved off-screen).
+        if defaults.bool(forKey: "closeSystemBanner") { defaults.set(true, forKey: BannerReader.hideKey) }
+        defaults.removeObject(forKey: "closeSystemBanner")
+        NCPrefs.restoreLegacyBackupIfNeeded()
+        if defaults.bool(forKey: "restartNCOnLaunch") {
+            NCPrefs.restartNotificationCenter()
+        }
+
+        applyBannerReaderSetting()
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            self?.applyBannerReaderSetting()
+            self?.applyFeatureSettings()
+        }
+        applyFeatureSettings()
+
+        notch.menuProvider = { [weak self] in self?.makeMenu() ?? NSMenu() }
+
+        if !watcher.start() {
+            openSettings()
+        }
+    }
+
+    /// Single entry point for notifications from banners (instant) and the database (slow):
+    /// the same notification is shown only once.
+    private func deliver(_ items: [NotifItem]) {
+        guard !DemoMode.isOn else { return }   // demo mode shows sample notifications only
+        let now = Date()
+        recentKeys = recentKeys.filter { now.timeIntervalSince($0.value) < 120 }
+        let fresh = items.filter { item in
+            let key = BannerReader.key(title: item.title, body: item.body)
+            if recentKeys[key] != nil { return false }
+            recentKeys[key] = now
+            return true
+        }
+        if !fresh.isEmpty { notch.model.enqueue(fresh) }
+    }
+
+    /// Turn the banner reader on / off per settings; keep retrying until permission is granted.
+    /// Now Playing & HUD are turned on / off per settings.
+    private func applyFeatureSettings() {
+        if UserDefaults.standard.bool(forKey: "nowPlaying") { NowPlaying.shared.start() } else { NowPlaying.shared.stop() }
+        HUDMonitor.shared.apply()
+    }
+
+    private func applyBannerReaderSetting() {
+        let want = UserDefaults.standard.bool(forKey: "readBanners")
+        if want && !bannerReader.running {
+            if !bannerReader.start(), readerRetry == nil {
+                readerRetry = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                    guard let self else { return }
+                    if !UserDefaults.standard.bool(forKey: "readBanners") || self.bannerReader.start() {
+                        self.readerRetry?.invalidate()
+                        self.readerRetry = nil
+                    }
+                }
+            }
+        } else if !want && bannerReader.running {
+            bannerReader.stop()
+        }
+    }
+
+    /// Opening Rynamic.app again while it runs -> open Settings
+    /// (a way back in when the island is hidden).
+    func applicationWillTerminate(_ notification: Notification) {
+        bannerReader.stop()   // restore hidden banner windows
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return true
+    }
+
+    /// Right-click menu on the island.
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Send test notification", action: #selector(sendTest), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Restart Notification Center", action: #selector(restartNC), keyEquivalent: "").target = self
+
+        let d = UserDefaults.standard
+        let mode = d.string(forKey: IslandColors.modeKey) ?? "reverse"
+        let custom = d.string(forKey: IslandColors.customKey) ?? IslandColors.defaultCustom
+        let colorMenu = NSMenu()
+        for (title, value) in [("Kebalikan sistem", "reverse"), ("Ikut sistem", "system"), ("Kustom", "custom")] {
+            let item = colorMenu.addItem(withTitle: title, action: #selector(setColorMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            item.state = mode == value ? .on : .off
+        }
+        let saved = IslandColors.saved(d.string(forKey: IslandColors.savedKey) ?? "")
+        if !saved.isEmpty {
+            colorMenu.addItem(.separator())
+            for hex in saved {
+                let item = colorMenu.addItem(withTitle: hex, action: #selector(applySavedColor(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = hex
+                item.image = swatch(hex)
+                item.state = mode == "custom" && custom == hex ? .on : .off
+            }
+        }
+        let colorItem = menu.addItem(withTitle: "Color", action: nil, keyEquivalent: "")
+        menu.setSubmenu(colorMenu, for: colorItem)
+
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Rynamic", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        return menu
+    }
+
+    private func swatch(_ hex: String) -> NSImage {
+        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { r in
+            NSColor(Color(hex: hex)).setFill()
+            NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+    }
+
+    @objc private func setColorMode(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.representedObject as? String, forKey: IslandColors.modeKey)
+    }
+
+    @objc private func applySavedColor(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.representedObject as? String, forKey: IslandColors.customKey)
+        UserDefaults.standard.set("custom", forKey: IslandColors.modeKey)
+    }
+
+    @objc func openSettings() {
+        if settingsWindow == nil {
+            let view = SettingsView(
+                onAccessGranted: { [weak self] in self?.watcher.start() },
+                onTest: { [weak self] in self?.sendTest() }
+            )
+            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable],
+                             backing: .buffered, defer: false)
+            w.title = "Rynamic Settings"
+            w.contentView = NSHostingView(rootView: view)
+            w.isReleasedWhenClosed = false
+            w.center()
+            settingsWindow = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func sendTest() {
+        let (name, icon) = AppInfo.lookup("com.apple.MobileSMS")
+        notch.model.enqueue([NotifItem(id: Int64(Date().timeIntervalSince1970 * 1000),
+                                       bundleID: "com.apple.MobileSMS", appName: name, icon: icon,
+                                       title: "Rynamic", subtitle: "",
+                                       body: "Hey there! This is a test notification from your island 👋")])
+    }
+
+    @objc func restartNC() {
+        NCPrefs.restartNotificationCenter()
+    }
+}

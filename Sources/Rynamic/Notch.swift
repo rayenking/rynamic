@@ -1,0 +1,970 @@
+import AppKit
+import Combine
+import SwiftUI
+
+enum IslandMode: Equatable {
+    case idle      // idle pill
+    case compact   // new notification (compact)
+    case detail    // notification opened: full text + Open/Reply/Close buttons
+    case history   // idle pill clicked: tabs (history, home, ...)
+}
+
+enum IslandPage: Equatable, CaseIterable {
+    case home, notifs, shelf, calendar, mirror, menu, settings
+
+    /// Settings key that shows / hides this tab's icon (Settings is always shown).
+    var defaultsKey: String? {
+        switch self {
+        case .home: return "tabHome"
+        case .notifs: return "tabNotifs"
+        case .shelf: return "tabShelf"
+        case .calendar: return "homeCalendar"
+        case .mirror: return "homeMirror"
+        case .menu: return "tabMenu"
+        case .settings: return nil
+        }
+    }
+
+    var isShown: Bool { defaultsKey.map { UserDefaults.standard.bool(forKey: $0) } ?? true }
+}
+
+final class NotchModel: ObservableObject {
+    @Published var tab: IslandPage = .notifs
+    @Published var current: NotifItem?
+    @Published var mode: IslandMode = .idle
+    @Published var history: [NotifItem] = []
+    @Published var replying = false
+    @Published var replyText = ""
+    @Published var replyStatus: String?
+    @Published var sending = false
+    @Published var notchSize = CGSize(width: 200, height: 32)
+    @Published var hasNotch = true
+    @Published var isFullscreen = false
+
+    var expanded: Bool { mode != .idle }
+
+    private var queue: [NotifItem] = []
+    private var pruneTimer: Timer?
+
+    init() {
+        pruneTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.pruneHistory() }
+    }
+
+    func removeFromHistory(_ id: Int64) {
+        history.removeAll { $0.id == id }
+    }
+
+    func clearHistory() { history.removeAll() }
+
+    /// Remove notifications older than the limit in Settings (0 = keep).
+    private func pruneHistory() {
+        let minutes = UserDefaults.standard.integer(forKey: "historyMinutes")
+        guard minutes > 0 else { return }
+        let cutoff = Date().addingTimeInterval(-Double(minutes) * 60)
+        if history.contains(where: { $0.date < cutoff }) { history.removeAll { $0.date < cutoff } }
+    }
+    private var hideWork: DispatchWorkItem?
+    var hovering = false {
+        didSet { hovering ? hideWork?.cancel() : scheduleHide() }
+    }
+
+    private var d: UserDefaults { .standard }
+
+    var displaySeconds: Double {
+        let v = d.double(forKey: "displaySeconds")
+        return v > 0 ? v : 5
+    }
+
+    /// In fullscreen + "hide" on + notifications in fullscreen off -> skip the notification.
+    var blockNotifs: Bool {
+        isFullscreen && d.bool(forKey: "hideInFullscreen") && !d.bool(forKey: "notifInFullscreen")
+    }
+
+    /// Whether the island is visible (used by the view and for mouse hit testing).
+    var visible: Bool {
+        let fsHide = isFullscreen && d.bool(forKey: "hideInFullscreen")
+        if expanded { return !fsHide || d.bool(forKey: "notifInFullscreen") }
+        return (hasNotch || d.bool(forKey: "showIdleIsland") || ActivityCenter.shared.hasActivity) && !fsHide
+    }
+
+    var canReply: Bool { current?.canReply ?? false }
+
+    // MARK: - Notification flow
+
+    func enqueue(_ items: [NotifItem]) {
+        history.insert(contentsOf: items.reversed(), at: 0)
+        if history.count > 20 { history.removeLast(history.count - 20) }
+        guard !blockNotifs else { return }
+        queue.append(contentsOf: items)
+        // Don't interrupt while reading the detail / typing a reply.
+        if mode == .idle || mode == .compact || mode == .history { showNext() }
+    }
+
+    /// Close the current notification and move on to the next in the queue.
+    func dismiss() {
+        hideWork?.cancel()
+        resetReply()
+        // Done in the island -> also close its hidden native banner
+        // (Persistent banners never go away by themselves).
+        if let c = current, UserDefaults.standard.bool(forKey: BannerReader.hideKey) {
+            BannerActions.close(c)
+        }
+        if queue.isEmpty {
+            mode = .idle
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                if self?.mode == .idle { self?.current = nil }
+            }
+        } else {
+            showNext()
+        }
+    }
+
+    private func showNext() {
+        guard !queue.isEmpty else { return }
+        current = queue.removeFirst()
+        resetReply()
+        mode = .compact
+        scheduleHide()
+    }
+
+    var onOpenSettings: (() -> Void)?
+    /// Island frame (global SwiftUI coordinates, top-left origin) for outside-click checks.
+    var islandRect: CGRect = .zero { didSet { onIslandRectChange?() } }
+    var onIslandRectChange: (() -> Void)?
+
+    /// Click outside the island: close the open view (unless typing a reply).
+    func collapse() {
+        switch mode {
+        case .history:
+            hideWork?.cancel(); mode = .idle
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                if self?.mode == .idle { self?.tab = .home }
+            }
+        case .detail where !replying: dismiss()
+        default: break
+        }
+    }
+
+    func openSettings() {
+        collapse()
+        onOpenSettings?()
+    }
+
+    func haptic() {
+        guard UserDefaults.standard.bool(forKey: "hapticFeedback") else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+    }
+
+    /// Files dragged over the island: open the Shelf tab.
+    func showShelfForDrop() {
+        guard IslandPage.shelf.isShown else { return }
+        hideWork?.cancel()
+        tab = .shelf
+        if mode != .history { mode = .history; haptic() }
+    }
+
+    /// Notifications when there is history, otherwise Home; falls back to the first visible tab.
+    private var openingTab: IslandPage {
+        if !history.isEmpty && IslandPage.notifs.isShown { return .notifs }
+        if IslandPage.home.isShown { return .home }
+        return IslandPage.allCases.first { $0.isShown } ?? .settings
+    }
+
+    func tapIsland() {
+        switch mode {
+        case .idle:
+            tab = openingTab
+            mode = .history
+            haptic()
+            scheduleHide()
+        case .compact: mode = .detail; hideWork?.cancel()
+        case .detail, .history: break
+        }
+    }
+
+    func open(_ item: NotifItem) {
+        BannerActions.open(item)
+        removeFromHistory(item.id)
+        dismiss()
+    }
+
+    func close() {
+        if let c = current { BannerActions.close(c) }
+        dismiss()
+    }
+
+    func startReply() {
+        replying = true
+        replyStatus = nil
+        hideWork?.cancel()
+    }
+
+    func sendReply() {
+        guard let item = current, !replyText.trimmingCharacters(in: .whitespaces).isEmpty, !sending else { return }
+        sending = true
+        BannerActions.reply(item, text: replyText) { [weak self] ok, msg in
+            guard let self else { return }
+            self.sending = false
+            self.replyStatus = msg
+            if ok {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.dismiss() }
+            }
+        }
+    }
+
+    private func resetReply() {
+        replying = false
+        replyText = ""
+        replyStatus = nil
+        sending = false
+    }
+
+    /// compact: close after the display time. detail/history: close 3 s after the cursor leaves
+    /// (unless typing a reply).
+    private func scheduleHide() {
+        hideWork?.cancel()
+        guard mode != .idle, !hovering, !replying else { return }
+        let delay = mode == .compact ? displaySeconds : 3
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, !self.hovering, !self.replying else { return }
+            if self.mode == .history { self.mode = .idle } else { self.dismiss() }
+        }
+        hideWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+    }
+}
+
+enum NotchMetrics {
+    static let compactWidth: CGFloat = 400
+    static let detailWidth: CGFloat = 440
+    /// Empty history: just the icon row.
+    static let emptyHistoryWidth: CGFloat = 260
+    /// Only the volume / brightness slider row.
+    static let controlsWidth: CGFloat = 340
+    /// Window size when not idle (maximum room for content).
+    static let panelWidth: CGFloat = 640
+    static let panelHeight: CGFloat = 520
+}
+
+struct NotchView: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject private var activity = ActivityCenter.shared
+    @ObservedObject private var nowPlaying = NowPlaying.shared
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(IslandColors.modeKey) private var colorMode = "reverse"
+    @AppStorage(IslandColors.customKey) private var customColor = IslandColors.defaultCustom
+    // Stored here so the view refreshes when settings change.
+    @AppStorage("showIdleIsland") private var showIdleIsland = true
+    @AppStorage("hideInFullscreen") private var hideInFullscreen = false
+    @AppStorage("notifInFullscreen") private var notifInFullscreen = true
+    @FocusState private var replyFocused: Bool
+
+    private var themed: Color {
+        IslandColors.background(mode: colorMode, custom: customColor, dark: scheme == .dark)
+    }
+    private var bg: Color {
+        // On Macs with a notch, stay black while idle to blend with the physical notch.
+        if !model.expanded && model.hasNotch { return .black }
+        return themed
+    }
+    private var fg: Color { IslandColors.foreground(for: themed) }
+    @AppStorage("logoSize") private var logoSize = 10.0
+    @AppStorage("tabIconSize") private var tabIconSize = 13.0
+    @AppStorage("homeCalendar") private var showCalendarTab = true
+    @State private var controlsOpen = false
+    @AppStorage("tabHome") private var showHomeTab = true
+    @AppStorage("tabNotifs") private var showNotifsTab = true
+    @AppStorage("tabShelf") private var showShelfTab = true
+    @AppStorage("tabMenu") private var showMenuTab = true
+    @AppStorage("headerControls") private var showHeaderControls = true
+    @AppStorage("homeMirror") private var showMirrorTab = true
+
+    /// Mac without a notch: content starts at the top (over the middle of the menu bar).
+    /// Mac with a notch: leave room as tall as the physical notch.
+    private var topInset: CGFloat { model.hasNotch && !floating ? model.notchSize.height : 0 }
+
+    /// "island" style: a floating pill with a gap from the top edge (like the iPhone Dynamic Island).
+    /// "notch" style: attached to the top edge, only the bottom corners are rounded.
+    @AppStorage("islandStyle") private var islandStyle = "notch"
+    private var floating: Bool { islandStyle == "island" }
+    private var idleHeight: CGFloat { floating ? max(12, model.notchSize.height - 4) : model.notchSize.height }
+    private var floatGap: CGFloat {
+        guard floating else { return 0 }
+        return (model.hasNotch ? model.notchSize.height : 0) + (model.expanded ? 6 : 2)
+    }
+    private var shape: AnyShape {
+        if floating {
+            return AnyShape(RoundedRectangle(cornerRadius: model.expanded ? 24 : (activity.burst ? (idleHeight + 26) / 2 : idleHeight / 2),
+                                             style: .continuous))
+        }
+        let r: CGFloat = model.expanded ? 22 : (activity.burst ? 20 : 10)
+        return AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: r, bottomTrailingRadius: r))
+    }
+
+    private var width: CGFloat {
+        switch model.mode {
+        case .idle:
+            guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width }
+            let want: CGFloat = activity.hud != nil ? 240 : activity.flash != nil ? 280
+                : activity.recordingStart != nil ? 220 : activity.timerActive ? 170 : 200
+            return max(model.notchSize.width, want) + (activity.burst ? 100 : 0)
+        case .compact: return NotchMetrics.compactWidth
+        case .detail: return NotchMetrics.detailWidth
+        case .history:
+            if controlsOpen { return NotchMetrics.controlsWidth }
+            let hasCard = activity.timerActive || activity.recordingStart != nil
+            return model.tab == .notifs && model.history.isEmpty && !hasCard
+                ? NotchMetrics.emptyHistoryWidth : NotchMetrics.detailWidth
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            island
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(Self.morph, value: model.mode)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.replying)
+        .animation(Self.morph, value: model.current?.id)
+        .animation(Self.morph, value: model.tab)
+        .animation(Self.morph, value: model.history.count)
+        .animation(Self.morph, value: activity.hasActivity)
+        .animation(.spring(response: 0.45, dampingFraction: 0.7), value: activity.burst)
+        .animation(.easeInOut(duration: 0.25), value: bg)
+        .animation(.spring(response: 0.38, dampingFraction: 0.8), value: islandStyle)
+        .animation(.easeInOut(duration: 0.25), value: model.visible)
+    }
+
+    /// New content appears a little after the island starts growing; old content fades quickly.
+    static let contentTransition: AnyTransition = .asymmetric(
+        insertion: .opacity.combined(with: .offset(y: -6)).animation(.easeOut(duration: 0.22).delay(0.08)),
+        removal: .opacity.animation(.easeIn(duration: 0.08)))
+    static let morph: Animation = .spring(response: 0.42, dampingFraction: 0.8)
+
+    private var island: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: topInset)
+            // ZStack: old and new content overlap during the transition (not side by side), so
+            // the island's height follows the new content smoothly.
+            ZStack(alignment: .top) {
+                switch model.mode {
+                case .idle: idleContent.transition(Self.contentTransition)
+                case .compact: if let n = model.current { compact(n).transition(Self.contentTransition) }
+                case .detail: if let n = model.current { detail(n).transition(Self.contentTransition) }
+                case .history: history.transition(Self.contentTransition)
+                }
+            }
+        }
+        .foregroundStyle(fg)
+        .frame(width: width)
+        .frame(minHeight: idleHeight)
+        .background(shape.fill(bg))
+        .clipShape(shape)
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { model.islandRect = g.frame(in: .global) }
+                .onChange(of: g.frame(in: .global)) { _, r in model.islandRect = r }
+        })
+        .padding(.top, floatGap)
+        .onDrop(of: [.fileURL], isTargeted: Binding(get: { false }, set: { on in if on { model.showShelfForDrop() } })) { providers in
+            guard IslandPage.shelf.isShown else { return false }
+            ShelfStore.load(providers) { ShelfStore.shared.add($0) }
+            return true
+        }
+        .opacity(model.visible ? 1 : 0)
+        .contentShape(Rectangle())
+        .onTapGesture { model.tapIsland() }
+    }
+
+    // MARK: - Idle
+
+    /// Idle pill content: logo on the left, chosen info (Settings -> Idle) on the right.
+    /// Only on Macs without a notch; on notched Macs the middle is covered by the camera.
+    @ViewBuilder private var idleContent: some View {
+        if !model.hasNotch && activity.hasActivity {
+            ActivityPill(fg: fg, big: activity.burst)
+                .padding(.horizontal, activity.burst ? 18 : (floating ? idleHeight / 2 : 11))
+                .frame(height: activity.burst ? idleHeight + 26 : idleHeight)
+        } else if !model.hasNotch {
+            HStack(spacing: 7) {
+                if logoSize > 0 {
+                    RynamicMark().fill(fg.opacity(0.85)).frame(width: logoSize, height: logoSize)
+                }
+                Spacer(minLength: 4)
+                IdleInfo(fg: fg, bg: bg, historyCount: model.history.count)
+            }
+            .padding(.horizontal, floating ? idleHeight / 2 : 11)
+            .frame(height: idleHeight)
+        }
+    }
+
+    // MARK: - Compact
+
+    private func compact(_ n: NotifItem) -> some View {
+        HStack(spacing: 12) {
+            appIcon(n, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(n.title.isEmpty ? n.appName : n.title)
+                        .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Spacer()
+                    Text(n.appName).font(.system(size: 11)).foregroundStyle(fg.opacity(0.5)).lineLimit(1)
+                }
+                if !n.subtitle.isEmpty {
+                    Text(n.subtitle).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                }
+                Text(n.body).font(.system(size: 12)).foregroundStyle(fg.opacity(0.8))
+                    .lineLimit(n.subtitle.isEmpty ? 2 : 1)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
+    }
+
+    // MARK: - Detail
+
+    private func detail(_ n: NotifItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                appIcon(n, size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(n.title.isEmpty ? n.appName : n.title)
+                        .font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                    if !n.subtitle.isEmpty {
+                        Text(n.subtitle).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                    }
+                }
+                Spacer()
+                Text(n.appName).font(.system(size: 11)).foregroundStyle(fg.opacity(0.5))
+            }
+            if !n.body.isEmpty {
+                ScrollView {
+                    Text(n.body)
+                        .font(.system(size: 13))
+                        .foregroundStyle(fg.opacity(0.9))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(maxHeight: 110)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if model.replying {
+                HStack(spacing: 8) {
+                    TextField("Reply…", text: $model.replyText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(fg.opacity(0.1)))
+                        .focused($replyFocused)
+                        .onSubmit { model.sendReply() }
+                        .onExitCommand { model.replying = false }
+                    Button { model.sendReply() } label: {
+                        Image(systemName: model.sending ? "ellipsis.circle.fill" : "arrow.up.circle.fill")
+                            .font(.system(size: 24))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.replyText.isEmpty || model.sending)
+                }
+                .onAppear { DispatchQueue.main.async { replyFocused = true } }
+            }
+            if let s = model.replyStatus {
+                Text(s).font(.system(size: 11)).foregroundStyle(fg.opacity(0.6))
+            }
+
+            HStack(spacing: 8) {
+                pill("Open", "arrow.up.forward.app") { model.open(n) }
+                if model.canReply && !model.replying {
+                    pill("Reply", "arrowshape.turn.up.left") { model.startReply() }
+                }
+                Spacer()
+                pill("Close", "xmark") { model.close() }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+    }
+
+    // MARK: - Open island (tabs)
+
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            header
+            if !controlsOpen {
+            if activity.timerActive || activity.recordingStart != nil {
+                ActivityCard(fg: fg).transition(.opacity)
+            }
+            // Tab bar.
+            HStack(spacing: 6) {
+                if showHomeTab {
+                    tabIcon("house.fill", selected: model.tab == .home, help: "Home") { model.tab = .home }
+                }
+                if showNotifsTab {
+                    tabIcon("bell.fill", selected: model.tab == .notifs, help: "Notifications") { model.tab = .notifs }
+                }
+                if showShelfTab {
+                    tabIcon("tray.fill", selected: model.tab == .shelf, help: "Shelf") { model.tab = .shelf }
+                }
+                if showCalendarTab {
+                    tabIcon("calendar", selected: model.tab == .calendar, help: "Calendar") { model.tab = .calendar }
+                }
+                if showMirrorTab {
+                    tabIcon("web.camera.fill", selected: model.tab == .mirror, help: "Mirror") { model.tab = .mirror }
+                }
+                if showMenuTab {
+                    tabIcon("square.grid.2x2.fill", selected: model.tab == .menu, help: "Menu") { model.tab = .menu }
+                }
+                tabIcon("gearshape.fill", selected: model.tab == .settings, help: "Settings") { model.tab = .settings }
+                Spacer()
+                if model.tab == .notifs && !model.history.isEmpty {
+                    Button { withAnimation { model.clearHistory() } } label: {
+                        Text("Clear all").font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Capsule().fill(fg.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(fg.opacity(0.7))
+                }
+            }
+            switch model.tab {
+            case .home:
+                HomeView(fg: fg).transition(.opacity)
+            case .shelf:
+                ShelfView(fg: fg).transition(.opacity)
+            case .calendar:
+                CalendarCard(fg: fg).padding(.vertical, 4).transition(.opacity)
+            case .mirror:
+                MirrorView(fg: fg).transition(.opacity)
+            case .notifs:
+                ForEach(model.history.prefix(5)) { n in
+                    HistoryRow(item: n, fg: fg, icon: AnyView(appIcon(n, size: 26)),
+                               onOpen: { model.open(n) },
+                               onRemove: { withAnimation(.easeOut(duration: 0.2)) { model.removeFromHistory(n.id) } })
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+            case .menu:
+                IslandMenuView(fg: fg, collapse: { model.collapse() })
+                    .transition(.opacity)
+            case .settings:
+                IslandSettingsView(fg: fg, bg: bg, openFull: { model.openSettings() })
+                    .transition(.opacity)
+            }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, controlsOpen ? 10 : model.tab == .notifs && model.history.isEmpty ? 10 : 12)
+        .animation(NotchView.morph, value: controlsOpen)
+        .animation(NotchView.morph, value: model.tab)
+    }
+
+    /// Logo + name on the left, volume / brightness and battery on the right.
+    private var header: some View {
+        HStack(spacing: 6) {
+            // The logo is the "R": it sits on the baseline, tight against "ynamic".
+            if !controlsOpen {
+                HStack(alignment: .firstTextBaseline, spacing: 0.5) {
+                    RynamicMark().fill(fg)
+                        .frame(width: 10.6, height: 10.6)
+                        .alignmentGuide(.firstTextBaseline) { d in d[.bottom] }
+                    Text("ynamic").font(.system(size: 15, weight: .bold)).kerning(-0.2)
+                }
+                .transition(.opacity)
+                Spacer()
+            }
+            if showHeaderControls {
+                SystemControls(fg: fg, active: $controlsOpen)
+            }
+            BatteryBadge(fg: fg, bg: bg).padding(.leading, 4)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func tabIcon(_ symbol: String, selected: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: tabIconSize, weight: .semibold))
+                .foregroundStyle(fg.opacity(selected ? 1 : 0.6))
+                .frame(width: tabIconSize * 2.3, height: tabIconSize * 2.3)
+                .background(Circle().fill(fg.opacity(selected ? 0.14 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: - Small parts
+
+    private func appIcon(_ n: NotifItem, size: CGFloat) -> some View {
+        Image(nsImage: n.icon)
+            .resizable()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
+    }
+
+    private func pill(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 12, weight: .medium))
+                .padding(.horizontal, 11).padding(.vertical, 6)
+                .background(Capsule().fill(fg.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+final class NotchPanel: NSPanel {
+    // Can become key so the reply field can be typed in (without activating the app).
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Hosting view that shows a menu when the island is right-clicked.
+final class NotchHostingView: NSHostingView<NotchView> {
+    var menuProvider: (() -> NSMenu)?
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let menu = menuProvider?() else { return super.rightMouseDown(with: event) }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class NotchController {
+    let model = NotchModel()
+    private let panel: NotchPanel
+    private let host: NotchHostingView
+    private var cancellables = Set<AnyCancellable>()
+    private var globalClick: Any?
+    private var globalMove: Any?
+    private var localMove: Any?
+    private var localClick: Any?
+
+    var menuProvider: (() -> NSMenu)? {
+        get { host.menuProvider }
+        set { host.menuProvider = newValue }
+    }
+
+    init() {
+        panel = NotchPanel(contentRect: .zero,
+                           styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isMovable = false
+        panel.becomesKeyOnlyIfNeeded = true
+        host = NotchHostingView(rootView: NotchView(model: model))
+        panel.contentView = host
+
+        layout()
+        panel.orderFrontRegardless()
+
+        // A click anywhere outside the island -> close the open view.
+        let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        globalMove = NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] _ in self?.updateMouse() }
+        localMove = NSEvent.addLocalMonitorForEvents(matching: moves) { [weak self] e in self?.updateMouse(); return e }
+        panel.acceptsMouseMovedEvents = true
+        model.onIslandRectChange = { [weak self] in self?.updateMouse() }
+        updateMouse()
+
+        globalClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            DispatchQueue.main.async { self?.model.collapse() }
+        }
+        localClick = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            guard let self else { return e }
+            // Clicks in the island's own pop-up menus (e.g. a Picker in settings) are not outside clicks.
+            if let w = e.window, w !== self.panel, w.level.rawValue >= NSWindow.Level.popUpMenu.rawValue { return e }
+            if e.window is NSColorPanel { return e }   // picking a custom color
+            if e.window !== self.panel {
+                self.model.collapse()
+            } else if self.model.mode == .history || self.model.mode == .detail {
+                // A click in the window's transparent area (outside the island shape) = outside click.
+                // The island is always at the top center of the window; use only its size (the stored position
+                // can be stale after the window is resized).
+                var p = self.host.convert(e.locationInWindow, from: nil)
+                if !self.host.isFlipped { p.y = self.host.bounds.height - p.y }
+                let r = self.model.islandRect
+                let hit = CGRect(x: (self.host.bounds.width - r.width) / 2, y: 0,
+                                 width: r.width, height: r.maxY).insetBy(dx: -4, dy: -4)
+                if !hit.contains(p) {
+                    Log.write("click in transparent area -> collapse")
+                    self.model.collapse()
+                    return nil
+                }
+            }
+            return e
+        }
+
+        // @Published fires before the value changes -> update on the next tick.
+        Publishers.Merge3(model.$mode.map { _ in () },
+                          model.$isFullscreen.map { _ in () },
+                          NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.updatePanel() }
+            .store(in: &cancellables)
+
+        // Idle width changed in Settings -> resize.
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, !self.model.hasNotch else { return }
+                let w = UserDefaults.standard.double(forKey: "idleWidth")
+                let h = UserDefaults.standard.double(forKey: "idleHeight")
+                if (w > 0 && abs(self.model.notchSize.width - w) > 0.5)
+                    || (h > 0 && abs(self.model.notchSize.height - h) > 0.5) { self.layout() }
+            }
+            .store(in: &cancellables)
+
+        // Reply mode: make the panel key so it can be typed in; done -> give up focus.
+        model.$replying
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] on in
+                guard let self else { return }
+                if on { self.panel.makeKey() } else if self.panel.isKeyWindow { self.panel.resignKey() }
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.layout()
+            self?.scheduleFullscreenCheck()
+        }
+
+        // Entering / leaving fullscreen = switching Spaces; switching apps can also change it.
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.scheduleFullscreenCheck()
+            }
+        }
+        checkFullscreen()
+    }
+
+    private var screen: NSScreen {
+        NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    /// Window as big as the idle pill (doesn't block the menu bar), grows when there is content.
+    private func frame(expanded: Bool) -> NSRect {
+        let f = screen.frame
+        let w = expanded ? NotchMetrics.panelWidth : model.notchSize.width
+        let h = expanded ? NotchMetrics.panelHeight + (model.hasNotch ? model.notchSize.height : 0) : model.notchSize.height
+        return NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h)
+    }
+
+    /// The window always stays full size (never resized, so SwiftUI animations stay smooth).
+    /// Clicks are only taken while the cursor is over the island shape; otherwise they pass through.
+    private func updatePanel() {
+        updateMouse()
+    }
+
+    /// Island shape in screen coordinates (the island is always at the top center of the window).
+    private var islandScreenRect: NSRect {
+        let r = model.islandRect
+        let f = panel.frame
+        let w = max(r.width, 1), h = max(r.maxY, 1)
+        return NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h).insetBy(dx: -2, dy: -2)
+    }
+
+    private var hoverWork: DispatchWorkItem?
+
+    private func updateMouse() {
+        let inside = model.visible && islandScreenRect.contains(NSEvent.mouseLocation)
+        if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+        if model.hovering != inside {
+            model.hovering = inside
+            // Open when the cursor rests on the island for a moment ("hoverExpand" setting).
+            hoverWork?.cancel()
+            if inside, model.mode == .idle, UserDefaults.standard.bool(forKey: "hoverExpand") {
+                let w = DispatchWorkItem { [weak self] in
+                    guard let self, self.model.hovering, self.model.mode == .idle else { return }
+                    self.model.tapIsland()
+                }
+                hoverWork = w
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+            }
+        }
+    }
+
+    /// Check a few times because the fullscreen animation takes a while.
+    private func scheduleFullscreenCheck() {
+        for delay in [0.1, 0.6, 1.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.checkFullscreen() }
+        }
+    }
+
+    /// Fullscreen = the active Space has a layer-0 window of another app covering the whole screen
+    /// (a maximized normal window stays below the menu bar, so it doesn't count).
+    /// Doesn't depend on the frontmost app, since Rynamic itself may be frontmost.
+    private func checkFullscreen() {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let f = screen.frame
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? f.height
+        let target = CGRect(x: f.minX, y: primaryHeight - f.maxY, width: f.width, height: f.height)
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let full = list.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) != ownPID,
+                  (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
+            return abs(r.minX - target.minX) < 1 && abs(r.minY - target.minY) < 1
+                && r.width >= target.width - 1 && r.height >= target.height - 1
+        }
+        if model.isFullscreen != full { model.isFullscreen = full }
+    }
+
+    func layout() {
+        let screen = self.screen
+        let f = screen.frame
+        if screen.safeAreaInsets.top > 0,
+           let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            model.hasNotch = true
+            model.notchSize = CGSize(width: f.width - left.width - right.width,
+                                     height: screen.safeAreaInsets.top)
+        } else {
+            model.hasNotch = false
+            // Fake notch: attached to the top center, as tall as the menu bar.
+            let w = UserDefaults.standard.double(forKey: "idleWidth")
+            let h = UserDefaults.standard.double(forKey: "idleHeight")
+            model.notchSize = CGSize(width: w > 0 ? w : 130, height: h > 0 ? h : NSStatusBar.system.thickness)
+        }
+        panel.setFrame(frame(expanded: true), display: true)
+    }
+}
+
+struct BatteryBadge: View {
+    let fg: Color
+    let bg: Color
+    @ObservedObject private var battery = BatteryMonitor.shared
+
+    var body: some View {
+        if let p = battery.percent {
+            HStack(spacing: 5) {
+                Text("\(p)%").font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                BatteryGlyph(percent: p, charging: battery.charging, fg: fg, bg: bg, scale: 1.15)
+            }
+            .foregroundStyle(fg)
+        }
+    }
+}
+
+/// Battery icon like the macOS menu bar: thin outline, fill by percentage, bolt while charging.
+struct BatteryGlyph: View {
+    let percent: Int
+    let charging: Bool
+    let fg: Color
+    let bg: Color
+    var scale: CGFloat = 1
+
+    private var fill: Color {
+        if charging { return Color(hex: "#30D158") }
+        if percent <= 20 { return Color(hex: "#FF453A") }
+        return fg
+    }
+
+    var body: some View {
+        let w: CGFloat = 21 * scale, h: CGFloat = 10.5 * scale, inset: CGFloat = 2 * scale
+        HStack(spacing: 1 * scale) {
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 3 * scale, style: .continuous)
+                    .strokeBorder(fg.opacity(0.4), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 1.6 * scale, style: .continuous)
+                    .fill(fill)
+                    .frame(width: max(1.5 * scale, (w - inset * 2) * CGFloat(min(100, percent)) / 100))
+                    .padding(inset)
+                if charging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 7.5 * scale, weight: .black))
+                        .foregroundStyle(fg)
+                        .shadow(color: bg.opacity(0.9), radius: 0.6)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(width: w, height: h)
+            RoundedRectangle(cornerRadius: 0.8 * scale)
+                .fill(fg.opacity(0.4))
+                .frame(width: 1.4 * scale, height: 3.6 * scale)
+        }
+    }
+}
+
+/// Small info on the right of the idle pill. Each item can be turned on in Settings.
+struct IdleInfo: View {
+    let fg: Color
+    let bg: Color
+    let historyCount: Int
+    @AppStorage("idleShowBatteryPercent") private var showPercent = true
+    @AppStorage("idleShowCount") private var showCount = false
+    @AppStorage("idleShowDate") private var showDate = false
+    @AppStorage("idleShowClock") private var showClock = false
+    @AppStorage("idleShowBattery") private var showBattery = false
+    @ObservedObject private var battery = BatteryMonitor.shared
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if showCount && historyCount > 0 {
+                Text("\(historyCount)")
+                    .font(.system(size: 9, weight: .bold)).monospacedDigit()
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(fg.opacity(0.18)))
+            }
+            if showDate || showClock {
+                TimelineView(.everyMinute) { ctx in
+                    HStack(spacing: 5) {
+                        if showDate {
+                            Text(ctx.date, format: .dateTime.weekday(.abbreviated).day())
+                                .foregroundStyle(fg.opacity(0.7))
+                        }
+                        if showClock { Text(ctx.date, format: .dateTime.hour().minute()) }
+                    }
+                }
+            }
+            if showBattery, let p = battery.percent {
+                HStack(spacing: 4) {
+                    if showPercent { Text("\(p)%") }
+                    BatteryGlyph(percent: p, charging: battery.charging, fg: fg, bg: bg)
+                }
+            }
+        }
+        .font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+        .foregroundStyle(fg.opacity(0.9))
+        .lineLimit(1)
+    }
+}
+
+/// Home tab: the music player.
+struct HomeView: View {
+    let fg: Color
+    @ObservedObject private var np = NowPlaying.shared
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Group {
+                if np.hasTrack {
+                    NowPlayingCard(fg: fg)
+                } else {
+                    HStack(spacing: 12) {
+                        RoundedRectangle(cornerRadius: 17, style: .continuous).fill(fg.opacity(0.08))
+                            .frame(width: 76, height: 76)
+                            .overlay(Image(systemName: "music.note").font(.system(size: 24)).foregroundStyle(fg.opacity(0.4)))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Nothing playing").font(.system(size: 13, weight: .semibold))
+                            Text(UserDefaults.standard.bool(forKey: "nowPlaying") ? "Play something in Music, Spotify, or a browser"
+                                 : "Turn on Now Playing in Settings")
+                                .font(.system(size: 11)).foregroundStyle(fg.opacity(0.55))
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 4)
+        .foregroundStyle(fg)
+    }
+}

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Rynamic: the letter R with a pill-shaped hole (the Dynamic Island) -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#F2EFE9"/>
+  <g fill="#111111">
+    <rect x="305" y="306" width="110" height="411" rx="22"/>
+    <path d="M327 306 H588 A119.5 119.5 0 0 1 588 545 H327 Z"/>
+    <path d="M455 500 L600 500 L708 666 Q720 686 708 703 Q698 717 680 717 L626 717 Q610 717 600 705 L461 545 Z"/>
+  </g>
+  <rect x="377" y="376" width="252" height="100" rx="50" fill="#F2EFE9"/>
+</svg>
