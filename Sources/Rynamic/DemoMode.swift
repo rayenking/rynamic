@@ -8,7 +8,7 @@ import AppKit
 ///       $.NSDistributedNotificationCenter.defaultCenter
 ///         .postNotificationNameObjectUserInfoDeliverImmediately("dev.rynamic.demo", "open:home", $(), true)'
 ///
-/// Commands: seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, timer:<seconds>, stoptimer, charging, volume,
+/// Commands: seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, ocform[:off], timer:<seconds>, stoptimer, charging, volume,
 /// shoot:<path> (captures the island window; needs Screen Recording).
 enum DemoMode {
     static let isOn = CommandLine.arguments.contains("--demo")
@@ -73,6 +73,14 @@ enum DemoMode {
         case "seed":
             model.clearHistory()
             model.history = (0..<samples.count).map { item($0, offset: Double($0) * 240) }
+        case "stack":
+            // Three more messages from the first sample sender (a notification stack).
+            let more = ["On my way 🚶", "Got us a table", "Where are you?"].enumerated().map { i, body in
+                NotifItem(id: Int64(Date().timeIntervalSince1970 * 1000) + 100 + Int64(i), bundleID: samples[0].0,
+                          appName: AppInfo.lookup(samples[0].0).0, icon: AppInfo.lookup(samples[0].0).1,
+                          title: samples[0].1, subtitle: "", body: body, date: Date().addingTimeInterval(Double(-30 * i)))
+            }
+            model.history.insert(contentsOf: more, at: 0)
         case "notify":
             model.mode = .idle
             model.enqueue([item(0)])
@@ -86,6 +94,7 @@ enum DemoMode {
             case "calendar": .calendar
             case "mirror": .mirror
             case "menu": .menu
+            case "code": .code
             case "settings": .settings
             default: .notifs
             }
@@ -116,6 +125,37 @@ enum DemoMode {
             p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
             p.arguments = ["-x", "-v", "-V", "\(secs)", "-R", "\(Int(x)),0,\(Int(w)),\(Int(h))", parts[1]]
             try? p.run()
+        case "ocbusy":
+            // ocbusy:<label> (spaces as _), ocbusy:off
+            let label = parts.dropFirst().joined(separator: ":").replacingOccurrences(of: "_", with: " ")
+            OpenCodeClient.shared.demoBusy(label == "off" ? nil : label)
+        case "peek":
+            model.enqueue([item(0)])
+        case "ocdraft":
+            OpenCodeClient.shared.draft = parts.dropFirst().joined(separator: ":")
+        case "ocmd":
+            OpenCodeClient.shared.demoTranscript()
+        case "codesize":
+            // codesize:<width>:<height>
+            if parts.count >= 3, let w = Double(parts[1]), let h = Double(parts[2]) {
+                UserDefaults.standard.set(w, forKey: "codeWidth"); UserDefaults.standard.set(h, forKey: "codeHeight")
+            }
+        case "models":
+            OpenCodeClient.shared.picker = .model
+        case "theme":
+            UserDefaults.standard.set(parts.count > 1 ? parts[1] : "rynamic", forKey: "codeTheme")
+        case "ocfolder":
+            DispatchQueue.main.async { OpenCodeClient.shared.chooseProject() }
+        case "ocnew":
+            OpenCodeClient.shared.startDraft()
+        case "ocpick":
+            // ocpick:project|session|context|off
+            let k: OpenCodeClient.PickerKind? = ["project": .project, "session": .session, "context": .context,
+                                                 "model": .model, "agent": .agent, "theme": .theme][parts.count > 1 ? parts[1] : ""]
+            if k == .context { OpenCodeClient.shared.loadContext() }
+            OpenCodeClient.shared.picker = k
+        case "ocform":
+            OpenCodeClient.shared.demoForm(parts.count > 1 && parts[1] == "off")
         case "shoot":
             // Only the island's own window, with a transparent background.
             guard parts.count >= 2, let win = NSApp.windows.first(where: { $0 is NotchPanel }) else { return }

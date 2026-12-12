@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var readerRetry: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installEditMenu()
         UserDefaults.standard.register(defaults: [
             "showIdleIsland": true,
             "notifInFullscreen": true,
@@ -25,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "laMute": true,
             "laCapsLock": true,
             "laGame": true,
+            "laOpenCode": true,
+            "ocSound": true,
+            "tabCode": true,
             "nowPlaying": true,
             "nowPlayingPill": true,
             "hudEnabled": true,
@@ -46,9 +50,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.model.onOpenSettings = { [weak self] in self?.openSettings() }
         DemoMode.start(model: notch.model)
         ActivityCenter.shared.start()
+        OpenCodeClient.shared.onAttention = { [weak self] in self?.notch.model.showCode() }
+        OpenCodeClient.shared.start()
 
         watcher.onNew = { [weak self] items in self?.deliver(items) }
         bannerReader.onBanner = { [weak self] item in self?.deliver([item]) }
+        bannerReader.onIcon = { [weak self] name, img in self?.notch.model.updateIcon(appName: name, img) }
         bannerReader.islandShowsNotifs = { [weak self] in !(self?.notch.model.blockNotifs ?? false) }
 
         let defaults = UserDefaults.standard
@@ -208,5 +215,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func restartNC() {
         NCPrefs.restartNotificationCenter()
+    }
+
+    /// Accessory apps have no menu bar, so ⌘C / ⌘V / ⌘A / ⌘Z had nowhere to go.
+    /// A main menu with an Edit menu (never shown) gives those shortcuts their usual targets.
+    private func installEditMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Rynamic", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        NSApp.mainMenu = main
     }
 }

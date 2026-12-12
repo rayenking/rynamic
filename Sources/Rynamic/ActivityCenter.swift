@@ -42,7 +42,19 @@ final class ActivityCenter: ObservableObject {
     var timerPaused: Bool { timerPausedLeft != nil }
     /// Music also shows in the idle pill ("nowPlayingPill" setting).
     var musicActive: Bool { !DemoMode.isOn && NowPlaying.shared.hasTrack && NowPlaying.shared.isPlaying && d.bool(forKey: "nowPlayingPill") }
-    var hasActivity: Bool { hud != nil || flash != nil || recordingStart != nil || timerActive || musicActive }
+    /// OpenCode agent working / waiting for a permission ("laOpenCode" setting).
+    var openCodeBusy: Bool { d.bool(forKey: "laOpenCode") && OpenCodeClient.shared.pillSession != nil }
+    var openCodeAttention: Bool { d.bool(forKey: "laOpenCode") && OpenCodeClient.shared.needsYou }
+    var hasActivity: Bool { hud != nil || flash != nil || recordingStart != nil || timerActive || openCodeBusy || openCodeAttention || musicActive }
+
+    /// OpenCode state changed: refresh the pill (pop when the agent starts / asks).
+    func openCodeChanged() {
+        let was = lastOpenCode
+        lastOpenCode = openCodeBusy || openCodeAttention
+        withAnimation(NotchView.morph) { objectWillChange.send() }
+        if lastOpenCode && !was { pulse() }
+    }
+    private var lastOpenCode = false
 
     func showHUD(_ h: HUD) {
         hudWork?.cancel()
@@ -435,7 +447,8 @@ final class ActivityCenter: ObservableObject {
 
 // MARK: - Views
 
-/// Idle pill content while a live activity runs. Priority: HUD > alert > recording > timer > music.
+/// Idle pill content while a live activity runs.
+/// Priority: HUD > alert > OpenCode permission > recording > timer > OpenCode working > music.
 struct ActivityPill: View {
     let fg: Color
     /// Briefly large (burst) before shrinking to the pill.
@@ -459,6 +472,8 @@ struct ActivityPill: View {
                     if !f.detail.isEmpty { Text(f.detail).foregroundStyle(f.color == .primary ? fg : f.color) }
                 }
                 .id(f.id)
+            } else if center.openCodeAttention {
+                OCPillContent(fg: fg, k: k)
             } else if let start = center.recordingStart {
                 HStack(spacing: 7 * k) {
                     Circle().fill(Color.red).frame(width: 7 * k, height: 7 * k)
@@ -493,6 +508,8 @@ struct ActivityPill: View {
                             .contentTransition(.numericText(countsDown: true))
                     }
                 }
+            } else if center.openCodeBusy {
+                OCPillContent(fg: fg, k: k)
             } else if center.musicActive {
                 // Music: only when nothing else is running.
                 HStack(spacing: 7 * k) {

@@ -5,7 +5,7 @@ struct NotifItem: Identifiable {
     let id: Int64
     let bundleID: String
     let appName: String
-    let icon: NSImage
+    var icon: NSImage
     let title: String
     let subtitle: String
     let body: String
@@ -13,6 +13,8 @@ struct NotifItem: Identifiable {
     var banner: AXUIElement? = nil
     /// true if the native banner has a Reply action (set by BannerReader).
     var bannerCanReply = false
+    /// Where the app icon sits in the native banner (screen coordinates), for apps not on this Mac.
+    var iconRect: CGRect? = nil
     var date = Date()
 
     /// Chat apps known to support replying from notifications (for notifications from the database).
@@ -179,10 +181,29 @@ final class NotificationWatcher {
             let item = Self.parse(id: recID, bundle: bundle, data: data)
             // delivered_date = seconds since 2001-01-01 (Mac absolute time).
             let latency = delivered > 0 ? Date().timeIntervalSinceReferenceDate - delivered : -1
-            Log.write("rec \(recID) app=\(bundle) parsed=\(item != nil) latency=\(String(format: "%.2f", latency))s")
-            if let item { out.append(item) }
+            // Old records come back now and then (macOS rewrites them without a delivery date):
+            // only show ones delivered in the last few minutes, and each record only once.
+            let stale = hasDeliveredDate && (delivered <= 0 || latency > 300)
+            let seen = Self.wasShown(recID)
+            Log.write("rec \(recID) app=\(bundle) parsed=\(item != nil) latency=\(String(format: "%.2f", latency))s"
+                      + (stale ? " skip=stale" : seen ? " skip=seen" : ""))
+            if let item, !stale, !seen {
+                Self.markShown(recID)
+                out.append(item)
+            }
         }
         return out
+    }
+
+    /// Record IDs already shown (kept across launches).
+    private static let shownKey = "shownNotifRecords"
+    private static func wasShown(_ id: Int64) -> Bool {
+        (UserDefaults.standard.array(forKey: shownKey) as? [Int64] ?? []).contains(id)
+    }
+    private static func markShown(_ id: Int64) {
+        var list = UserDefaults.standard.array(forKey: shownKey) as? [Int64] ?? []
+        list.append(id)
+        UserDefaults.standard.set(Array(list.suffix(300)), forKey: shownKey)
     }
 
     private static func parse(id: Int64, bundle: String, data: Data) -> NotifItem? {

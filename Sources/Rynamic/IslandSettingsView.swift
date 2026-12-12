@@ -31,6 +31,10 @@ struct IslandSettingsView: View {
     @AppStorage("laMute") private var laMute = true
     @AppStorage("laCapsLock") private var laCapsLock = true
     @AppStorage("laGame") private var laGame = true
+    @AppStorage("laOpenCode") private var laOpenCode = true
+    @AppStorage("ocSound") private var ocSound = true
+    @AppStorage("codeTheme") private var codeTheme = "rynamic"
+    @AppStorage("tabCode") private var tabCode = true
     @AppStorage("readBanners") private var readBanners = false
     @AppStorage("hideNativeBanner") private var hideNativeBanner = false
     @AppStorage("hideInFullscreen") private var hideInFullscreen = false
@@ -122,6 +126,24 @@ struct IslandSettingsView: View {
                         line("Shelf (files)") { Switch(fg: fg, bg: bg, isOn: $tabShelf) }
                         line("Calendar") { Switch(fg: fg, bg: bg, isOn: $homeCalendar) }
                         line("Camera mirror") { Switch(fg: fg, bg: bg, isOn: $homeMirror) }
+                        line("Code (OpenCode)") { Switch(fg: fg, bg: bg, isOn: $tabCode) }
+                        line("Code theme") {
+                            Menu {
+                                ForEach(CodeTheme.all) { t in
+                                    Button { codeTheme = t.id } label: {
+                                        if t.id == codeTheme { Label(t.name, systemImage: "checkmark") } else { Text(t.name) }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    CodeThemeSwatch(theme: CodeTheme.named(codeTheme), fg: fg)
+                                    Text(CodeTheme.named(codeTheme).name).font(.system(size: 11.5, weight: .medium))
+                                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.5)
+                                }
+                                .foregroundStyle(fg.opacity(0.85))
+                            }
+                            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        }
                         line("Menu") { Switch(fg: fg, bg: bg, isOn: $tabMenu) }
                         line("Volume & brightness icons") { Switch(fg: fg, bg: bg, isOn: $headerControls) }
                     }
@@ -157,6 +179,8 @@ struct IslandSettingsView: View {
                             line("Caps Lock") { Switch(fg: fg, bg: bg, isOn: $laCapsLock) }
                             line("Game Mode") { Switch(fg: fg, bg: bg, isOn: $laGame) }
                             line("Unlocked") { Switch(fg: fg, bg: bg, isOn: $laUnlock) }
+                            line("OpenCode") { Switch(fg: fg, bg: bg, isOn: $laOpenCode) }
+                            line("OpenCode sounds") { Switch(fg: fg, bg: bg, isOn: $ocSound) }
                         }
                     }
             case "more":

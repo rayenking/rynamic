@@ -10,7 +10,7 @@ enum IslandMode: Equatable {
 }
 
 enum IslandPage: Equatable, CaseIterable {
-    case home, notifs, shelf, calendar, mirror, menu, settings
+    case home, notifs, shelf, calendar, mirror, code, menu, settings
 
     /// Settings key that shows / hides this tab's icon (Settings is always shown).
     var defaultsKey: String? {
@@ -20,6 +20,7 @@ enum IslandPage: Equatable, CaseIterable {
         case .shelf: return "tabShelf"
         case .calendar: return "homeCalendar"
         case .mirror: return "homeMirror"
+        case .code: return "tabCode"
         case .menu: return "tabMenu"
         case .settings: return nil
         }
@@ -39,7 +40,15 @@ final class NotchModel: ObservableObject {
     @Published var sending = false
     @Published var notchSize = CGSize(width: 200, height: 32)
     @Published var hasNotch = true
+    /// A notification that arrived while the island was open: shown as a small row on top
+    /// instead of taking over what the user is doing.
+    @Published var peek: NotifItem?
+    private var peekWork: DispatchWorkItem?
     @Published var isFullscreen = false
+    /// In fullscreen: the menu bar slid down (cursor at the top) -> show the island with it.
+    @Published var menuBarRevealed = false
+    /// The Code tab is being resized (keep taking mouse events even if the cursor slips out).
+    var resizing = false
 
     var expanded: Bool { mode != .idle }
 
@@ -55,6 +64,15 @@ final class NotchModel: ObservableObject {
     }
 
     func clearHistory() { history.removeAll() }
+
+    /// A captured icon arrived for an app that isn't on this Mac: use it in the island.
+    func updateIcon(appName: String, _ icon: NSImage) {
+        for i in history.indices where history[i].bundleID == "unknown" && history[i].appName == appName {
+            history[i].icon = icon
+        }
+        if current?.bundleID == "unknown", current?.appName == appName { current?.icon = icon }
+        if peek?.bundleID == "unknown", peek?.appName == appName { peek?.icon = icon }
+    }
 
     /// Remove notifications older than the limit in Settings (0 = keep).
     private func pruneHistory() {
@@ -82,7 +100,7 @@ final class NotchModel: ObservableObject {
 
     /// Whether the island is visible (used by the view and for mouse hit testing).
     var visible: Bool {
-        let fsHide = isFullscreen && d.bool(forKey: "hideInFullscreen")
+        let fsHide = isFullscreen && d.bool(forKey: "hideInFullscreen") && !menuBarRevealed
         if expanded { return !fsHide || d.bool(forKey: "notifInFullscreen") }
         return (hasNotch || d.bool(forKey: "showIdleIsland") || ActivityCenter.shared.hasActivity) && !fsHide
     }
@@ -95,9 +113,28 @@ final class NotchModel: ObservableObject {
         history.insert(contentsOf: items.reversed(), at: 0)
         if history.count > 20 { history.removeLast(history.count - 20) }
         guard !blockNotifs else { return }
+        // Island open (a tab in use, e.g. Code): don't take it over, just peek at the top.
+        if mode == .history, let last = items.last {
+            showPeek(last)
+            return
+        }
         queue.append(contentsOf: items)
         // Don't interrupt while reading the detail / typing a reply.
         if mode == .idle || mode == .compact || mode == .history { showNext() }
+    }
+
+    func showPeek(_ n: NotifItem) {
+        peekWork?.cancel()
+        withAnimation(NotchView.morph) { peek = n }
+        haptic()
+        let w = DispatchWorkItem { [weak self] in withAnimation(NotchView.morph) { self?.peek = nil } }
+        peekWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(4, displaySeconds), execute: w)
+    }
+
+    func clearPeek() {
+        peekWork?.cancel()
+        withAnimation(NotchView.morph) { peek = nil }
     }
 
     /// Close the current notification and move on to the next in the queue.
@@ -130,13 +167,15 @@ final class NotchModel: ObservableObject {
     var onOpenSettings: (() -> Void)?
     /// Island frame (global SwiftUI coordinates, top-left origin) for outside-click checks.
     var islandRect: CGRect = .zero { didSet { onIslandRectChange?() } }
+    /// A card shown beside the island (Code tab context panel), in the window's coordinates; .zero = none.
+    var sideRect: CGRect = .zero
     var onIslandRectChange: (() -> Void)?
 
     /// Click outside the island: close the open view (unless typing a reply).
     func collapse() {
         switch mode {
         case .history:
-            hideWork?.cancel(); mode = .idle
+            hideWork?.cancel(); mode = .idle; peek = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 if self?.mode == .idle { self?.tab = .home }
             }
@@ -165,9 +204,18 @@ final class NotchModel: ObservableObject {
 
     /// Notifications when there is history, otherwise Home; falls back to the first visible tab.
     private var openingTab: IslandPage {
+        if IslandPage.code.isShown && (ActivityCenter.shared.openCodeBusy || ActivityCenter.shared.openCodeAttention) { return .code }
         if !history.isEmpty && IslandPage.notifs.isShown { return .notifs }
         if IslandPage.home.isShown { return .home }
         return IslandPage.allCases.first { $0.isShown } ?? .settings
+    }
+
+    /// OpenCode needs the user (e.g. a permission request): open the Code tab.
+    func showCode() {
+        guard IslandPage.code.isShown, mode == .idle || mode == .history else { return }
+        hideWork?.cancel()
+        tab = .code
+        if mode != .history { mode = .history; haptic() }
     }
 
     func tapIsland() {
@@ -224,9 +272,12 @@ final class NotchModel: ObservableObject {
     private func scheduleHide() {
         hideWork?.cancel()
         guard mode != .idle, !hovering, !replying else { return }
+        // The Code tab stays open until a click outside (agent output is read slowly).
+        if mode == .history && tab == .code { return }
         let delay = mode == .compact ? displaySeconds : 3
         let w = DispatchWorkItem { [weak self] in
             guard let self, !self.hovering, !self.replying else { return }
+            Log.write("auto-hide after \(delay)s (\(self.mode))")
             if self.mode == .history { self.mode = .idle } else { self.dismiss() }
         }
         hideWork = w
@@ -241,8 +292,19 @@ enum NotchMetrics {
     static let emptyHistoryWidth: CGFloat = 260
     /// Only the volume / brightness slider row.
     static let controlsWidth: CGFloat = 340
+    /// Code (OpenCode) tab.
+    static let codeWidth: CGFloat = 480
+    static let codeHeight: Double = 230
     /// Window size when not idle (maximum room for content).
     static let panelWidth: CGFloat = 640
+    static let sideCardWidth: CGFloat = 300
+
+    /// The window is up to 1400 wide; is there room for a side card next to an island this wide?
+    static func sideCardFits(islandWidth: CGFloat) -> Bool {
+        let screen = NSScreen.main?.frame.width ?? 1440
+        let window = max(panelWidth, min(screen, 1400))
+        return (window - islandWidth) / 2 - 12 >= sideCardWidth
+    }
     static let panelHeight: CGFloat = 520
 }
 
@@ -278,6 +340,13 @@ struct NotchView: View {
     @AppStorage("tabMenu") private var showMenuTab = true
     @AppStorage("headerControls") private var showHeaderControls = true
     @AppStorage("homeMirror") private var showMirrorTab = true
+    @AppStorage("tabCode") private var showCodeTab = true
+    @AppStorage("codeWidth") private var codeWidth = Double(NotchMetrics.codeWidth)
+    @AppStorage("codeHeight") private var codeHeight = NotchMetrics.codeHeight
+    @State private var resizeStart: CGSize?
+    /// Notification stack (same app + sender) opened in the history list.
+    @State private var openStack: String?
+    @ObservedObject private var openCode = OpenCodeClient.shared
 
     /// Mac without a notch: content starts at the top (over the middle of the menu bar).
     /// Mac with a notch: leave room as tall as the physical notch.
@@ -306,16 +375,52 @@ struct NotchView: View {
         case .idle:
             guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width }
             let want: CGFloat = activity.hud != nil ? 240 : activity.flash != nil ? 280
-                : activity.recordingStart != nil ? 220 : activity.timerActive ? 170 : 200
+                : activity.openCodeAttention ? 280
+                : activity.recordingStart != nil ? 220 : activity.timerActive ? 170
+                : activity.openCodeBusy ? openCodePillWidth : 200
             return max(model.notchSize.width, want) + (activity.burst ? 100 : 0)
         case .compact: return NotchMetrics.compactWidth
         case .detail: return NotchMetrics.detailWidth
         case .history:
             if controlsOpen { return NotchMetrics.controlsWidth }
+            if model.tab == .code { return CGFloat(codeWidth) }
             let hasCard = activity.timerActive || activity.recordingStart != nil
             return model.tab == .notifs && model.history.isEmpty && !hasCard
                 ? NotchMetrics.emptyHistoryWidth : NotchMetrics.detailWidth
         }
+    }
+
+    /// Busy OpenCode pill hugs its label instead of a fixed width.
+    private var openCodePillWidth: CGFloat {
+        let oc = OpenCodeClient.shared
+        guard let sid = oc.pillSession else { return 200 }
+        let text = OCActivity.text(oc.activity[sid] ?? "thinking")
+        let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let textW = min(200, ceil((text as NSString).size(withAttributes: [.font: font]).width))
+        let pad = floating ? idleHeight / 2 : 11
+        // icon + gaps + label + spacer + elapsed time
+        return min(320, max(170, pad * 2 + 11 + 7 + textW + 7 + 14 + 7 + 30))
+    }
+
+    /// Code tab: the context panel opens as a card to the right of the island when there's room.
+    private var contextBeside: Bool {
+        model.mode == .history && model.tab == .code && !controlsOpen && openCode.picker == .context
+            && NotchMetrics.sideCardFits(islandWidth: width)
+    }
+
+    private var contextCard: some View {
+        OCContextView(fg: fg) { withAnimation(Self.morph) { openCode.picker = nil } }
+            .padding(16)
+            .frame(width: NotchMetrics.sideCardWidth, height: 430)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bg))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(fg.opacity(0.08)))
+            .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
+            .background(GeometryReader { g in
+                Color.clear
+                    .onAppear { model.sideRect = g.frame(in: .global) }
+                    .onChange(of: g.frame(in: .global)) { _, r in model.sideRect = r }
+            })
+            .onDisappear { model.sideRect = .zero }
     }
 
     var body: some View {
@@ -366,6 +471,14 @@ struct NotchView: View {
                 .onAppear { model.islandRect = g.frame(in: .global) }
                 .onChange(of: g.frame(in: .global)) { _, r in model.islandRect = r }
         })
+        .overlay(alignment: .topTrailing) {
+            if contextBeside {
+                contextCard
+                    .offset(x: NotchMetrics.sideCardWidth + 12)
+                    .transition(.opacity.combined(with: .offset(x: -16)))
+            }
+        }
+        .animation(Self.morph, value: contextBeside)
         .padding(.top, floatGap)
         .onDrop(of: [.fileURL], isTargeted: Binding(get: { false }, set: { on in if on { model.showShelfForDrop() } })) { providers in
             guard IslandPage.shelf.isShown else { return false }
@@ -492,6 +605,9 @@ struct NotchView: View {
     private var history: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
+            if let p = model.peek, !controlsOpen {
+                peekRow(p).transition(.move(edge: .top).combined(with: .opacity))
+            }
             if !controlsOpen {
             if activity.timerActive || activity.recordingStart != nil {
                 ActivityCard(fg: fg).transition(.opacity)
@@ -499,24 +615,27 @@ struct NotchView: View {
             // Tab bar.
             HStack(spacing: 6) {
                 if showHomeTab {
-                    tabIcon("house.fill", selected: model.tab == .home, help: "Home") { model.tab = .home }
+                    tabIcon("house", selected: model.tab == .home, help: "Home") { model.tab = .home }
                 }
                 if showNotifsTab {
-                    tabIcon("bell.fill", selected: model.tab == .notifs, help: "Notifications") { model.tab = .notifs }
+                    tabIcon("bell", selected: model.tab == .notifs, help: "Notifications") { model.tab = .notifs }
                 }
                 if showShelfTab {
-                    tabIcon("tray.fill", selected: model.tab == .shelf, help: "Shelf") { model.tab = .shelf }
+                    tabIcon("tray", selected: model.tab == .shelf, help: "Shelf") { model.tab = .shelf }
                 }
                 if showCalendarTab {
                     tabIcon("calendar", selected: model.tab == .calendar, help: "Calendar") { model.tab = .calendar }
                 }
                 if showMirrorTab {
-                    tabIcon("web.camera.fill", selected: model.tab == .mirror, help: "Mirror") { model.tab = .mirror }
+                    tabIcon("web.camera", selected: model.tab == .mirror, help: "Mirror") { model.tab = .mirror }
+                }
+                if showCodeTab {
+                    tabIcon("chevron.left.forwardslash.chevron.right", selected: model.tab == .code, help: "Code (OpenCode)") { model.tab = .code }
                 }
                 if showMenuTab {
-                    tabIcon("square.grid.2x2.fill", selected: model.tab == .menu, help: "Menu") { model.tab = .menu }
+                    tabIcon("square.grid.2x2", selected: model.tab == .menu, help: "Menu") { model.tab = .menu }
                 }
-                tabIcon("gearshape.fill", selected: model.tab == .settings, help: "Settings") { model.tab = .settings }
+                tabIcon("gearshape", selected: model.tab == .settings, help: "Settings") { model.tab = .settings }
                 Spacer()
                 if model.tab == .notifs && !model.history.isEmpty {
                     Button { withAnimation { model.clearHistory() } } label: {
@@ -537,12 +656,9 @@ struct NotchView: View {
             case .mirror:
                 MirrorView(fg: fg).transition(.opacity)
             case .notifs:
-                ForEach(model.history.prefix(5)) { n in
-                    HistoryRow(item: n, fg: fg, icon: AnyView(appIcon(n, size: 26)),
-                               onOpen: { model.open(n) },
-                               onRemove: { withAnimation(.easeOut(duration: 0.2)) { model.removeFromHistory(n.id) } })
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
+                ForEach(historyStacks.prefix(5), id: \.key) { st in stackView(st) }
+            case .code:
+                CodeTabView(fg: fg, bg: bg, contextBeside: contextBeside).transition(.opacity)
             case .menu:
                 IslandMenuView(fg: fg, collapse: { model.collapse() })
                     .transition(.opacity)
@@ -555,8 +671,70 @@ struct NotchView: View {
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, controlsOpen ? 10 : model.tab == .notifs && model.history.isEmpty ? 10 : 12)
+        .overlay(alignment: .bottomTrailing) {
+            if model.tab == .code && !controlsOpen { resizeGrip }
+        }
         .animation(NotchView.morph, value: controlsOpen)
         .animation(NotchView.morph, value: model.tab)
+    }
+
+    /// Notification that came in while the island was open (tap: open it, x: dismiss).
+    private func peekRow(_ n: NotifItem) -> some View {
+        HStack(spacing: 9) {
+            appIcon(n, size: 22)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 5) {
+                    Text(n.title.isEmpty ? n.appName : n.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(n.appName).font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.45)).lineLimit(1)
+                }
+                Text(n.body).font(.system(size: 11.5)).foregroundStyle(fg.opacity(0.75)).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button { model.clearPeek() } label: {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(fg.opacity(0.5))
+                    .frame(width: 20, height: 20).background(Circle().fill(fg.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 9).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fg.opacity(0.08)))
+        .contentShape(Rectangle())
+        .onTapGesture { model.clearPeek(); model.open(n) }
+    }
+
+    /// Bottom-right grip on the Code tab: drag to resize the island like a window
+    /// (it grows from the center, so the width changes twice the drag). Double-click resets.
+    private var resizeGrip: some View {
+        let screen = NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
+        let maxW = min(Double(screen.width) - 40, 1360)
+        let maxH = Double(screen.height) - 330
+        return ResizeGripShape()
+            .stroke(fg.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .frame(width: 11, height: 11)
+            .padding(9)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.diagonalResize.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { g in
+                        let start = resizeStart ?? CGSize(width: codeWidth, height: codeHeight)
+                        if resizeStart == nil { resizeStart = start; model.resizing = true }
+                        var t = Transaction(); t.disablesAnimations = true
+                        withTransaction(t) {
+                            codeWidth = min(maxW, max(380, start.width + g.translation.width * 2))
+                            codeHeight = min(maxH, max(120, start.height + g.translation.height))
+                        }
+                    }
+                    .onEnded { _ in resizeStart = nil; model.resizing = false }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(NotchView.morph) {
+                    codeWidth = Double(NotchMetrics.codeWidth); codeHeight = NotchMetrics.codeHeight
+                }
+            }
+            .help("Drag to resize · double-click to reset")
     }
 
     /// Logo + name on the left, volume / brightness and battery on the right.
@@ -564,6 +742,7 @@ struct NotchView: View {
         HStack(spacing: 6) {
             // The logo is the "R": it sits on the baseline, tight against "ynamic".
             if !controlsOpen {
+                // The logo is the "R": it sits on the baseline, tight against "ynamic".
                 HStack(alignment: .firstTextBaseline, spacing: 0.5) {
                     RynamicMark().fill(fg)
                         .frame(width: 10.6, height: 10.6)
@@ -571,7 +750,11 @@ struct NotchView: View {
                     Text("ynamic").font(.system(size: 15, weight: .bold)).kerning(-0.2)
                 }
                 .transition(.opacity)
-                Spacer()
+                Spacer(minLength: 8)
+                if model.tab == .code && model.mode == .history {
+                    OCSessionPill(fg: fg, bg: bg).transition(.opacity)
+                    Spacer(minLength: 8)
+                }
             }
             if showHeaderControls {
                 SystemControls(fg: fg, active: $controlsOpen)
@@ -584,17 +767,70 @@ struct NotchView: View {
     private func tabIcon(_ symbol: String, selected: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: tabIconSize, weight: .semibold))
-                .foregroundStyle(fg.opacity(selected ? 1 : 0.6))
-                .frame(width: tabIconSize * 2.3, height: tabIconSize * 2.3)
-                .background(Circle().fill(fg.opacity(selected ? 0.14 : 0)))
-                .contentShape(Circle())
+                .font(.system(size: tabIconSize, weight: selected ? .semibold : .medium))
+                .foregroundStyle(fg.opacity(selected ? 1 : 0.7))
+                .frame(width: tabIconSize * 2.4, height: tabIconSize * 2.25)
+                .background(RoundedRectangle(cornerRadius: tabIconSize * 0.7, style: .continuous)
+                    .fill(fg.opacity(selected ? 0.1 : 0)))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)
     }
 
     // MARK: - Small parts
+
+    struct NotifStack { let key: String; let items: [NotifItem] }
+
+    /// History grouped like iOS: same app and same sender (title) form one stack, newest first.
+    private var historyStacks: [NotifStack] {
+        var order: [String] = []
+        var map: [String: [NotifItem]] = [:]
+        for n in model.history {
+            let k = n.bundleID + "|" + (n.title.isEmpty ? n.appName : n.title)
+            if map[k] == nil { order.append(k) }
+            map[k, default: []].append(n)
+        }
+        return order.map { NotifStack(key: $0, items: map[$0]!) }
+    }
+
+    @ViewBuilder private func stackView(_ st: NotifStack) -> some View {
+        let first = st.items[0]
+        if st.items.count == 1 {
+            row(first)
+        } else if openStack == st.key {
+            VStack(spacing: 5) {
+                HStack {
+                    Text(first.title.isEmpty ? first.appName : first.title)
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(fg.opacity(0.6)).lineLimit(1)
+                    Spacer()
+                    Button { withAnimation(NotchView.morph) { openStack = nil } } label: {
+                        Text("Show less").font(.system(size: 10.5, weight: .medium))
+                            .padding(.horizontal, 9).padding(.vertical, 3)
+                            .background(Capsule().fill(fg.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(fg.opacity(0.7))
+                }
+                .padding(.horizontal, 4)
+                ForEach(st.items.prefix(8)) { n in row(n) }
+            }
+            .transition(.opacity)
+        } else {
+            HistoryRow(item: first, fg: fg, icon: AnyView(appIcon(first, size: 26)), stackCount: st.items.count,
+                       onOpen: { withAnimation(NotchView.morph) { openStack = st.key } },
+                       onRemove: {
+                           withAnimation(.easeOut(duration: 0.2)) { st.items.forEach { model.removeFromHistory($0.id) } }
+                       })
+                .transition(.move(edge: .leading).combined(with: .opacity))
+        }
+    }
+
+    private func row(_ n: NotifItem) -> some View {
+        HistoryRow(item: n, fg: fg, icon: AnyView(appIcon(n, size: 26)),
+                   onOpen: { model.open(n) },
+                   onRemove: { withAnimation(.easeOut(duration: 0.2)) { model.removeFromHistory(n.id) } })
+            .transition(.move(edge: .leading).combined(with: .opacity))
+    }
 
     private func appIcon(_ n: NotifItem, size: CGFloat) -> some View {
         Image(nsImage: n.icon)
@@ -621,6 +857,11 @@ final class NotchPanel: NSPanel {
 }
 
 /// Hosting view that shows a menu when the island is right-clicked.
+extension Notification.Name {
+    /// Posted with `true` / `false` around a system dialog the island must not cover.
+    static let rynamicModal = Notification.Name("rynamic.modal")
+}
+
 final class NotchHostingView: NSHostingView<NotchView> {
     var menuProvider: (() -> NSMenu)?
 
@@ -637,6 +878,10 @@ final class NotchController {
     private let panel: NotchPanel
     private let host: NotchHostingView
     private var cancellables = Set<AnyCancellable>()
+    /// The last other app that was active (editor / terminal), focused again when the island lets go.
+    private var lastApp: NSRunningApplication?
+    /// A system dialog (folder chooser) is open: the island steps out of its way and ignores clicks.
+    private var modalOpen = false
     private var globalClick: Any?
     private var globalMove: Any?
     private var localMove: Any?
@@ -647,6 +892,16 @@ final class NotchController {
         set { host.menuProvider = newValue }
     }
 
+
+    /// Stop taking keyboard input; if Rynamic became the active app (typing in the island,
+    /// a folder dialog…), hand focus back to the app the user was in.
+    private func giveFocusBack() {
+        if panel.isKeyWindow { panel.resignKey() }
+        guard NSApp.isActive else { return }
+        let visible = NSApp.windows.contains { $0.isVisible && $0 !== panel && $0.canBecomeMain && !($0 is NSPanel) }
+        guard !visible else { return }
+        if let app = lastApp, !app.isTerminated { app.activate() }
+    }
     init() {
         panel = NotchPanel(contentRect: .zero,
                            styleMask: [.borderless, .nonactivatingPanel],
@@ -672,11 +927,24 @@ final class NotchController {
         model.onIslandRectChange = { [weak self] in self?.updateMouse() }
         updateMouse()
 
+        NotificationCenter.default.addObserver(forName: .rynamicModal, object: nil, queue: .main) { [weak self] n in
+            guard let self else { return }
+            let on = (n.object as? Bool) ?? false
+            self.modalOpen = on
+            // The open panel runs in its own process and ignores window levels, so hide the island instead.
+            self.panel.alphaValue = on ? 0 : 1
+            self.panel.ignoresMouseEvents = on
+            if !on { self.panel.makeKey(); self.updateMouse() }
+        }
         globalClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            DispatchQueue.main.async { self?.model.collapse() }
+            DispatchQueue.main.async {
+                if self?.modalOpen == true { return }
+                if self?.model.mode == .history { Log.write("click outside (other app) -> collapse") }
+                self?.model.collapse()
+            }
         }
         localClick = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
-            guard let self else { return e }
+            guard let self, !self.modalOpen else { return e }
             // Clicks in the island's own pop-up menus (e.g. a Picker in settings) are not outside clicks.
             if let w = e.window, w !== self.panel, w.level.rawValue >= NSWindow.Level.popUpMenu.rawValue { return e }
             if e.window is NSColorPanel { return e }   // picking a custom color
@@ -691,7 +959,7 @@ final class NotchController {
                 let r = self.model.islandRect
                 let hit = CGRect(x: (self.host.bounds.width - r.width) / 2, y: 0,
                                  width: r.width, height: r.maxY).insetBy(dx: -4, dy: -4)
-                if !hit.contains(p) {
+                if !hit.contains(p) && !self.model.sideRect.insetBy(dx: -4, dy: -4).contains(p) {
                     Log.write("click in transparent area -> collapse")
                     self.model.collapse()
                     return nil
@@ -701,8 +969,9 @@ final class NotchController {
         }
 
         // @Published fires before the value changes -> update on the next tick.
-        Publishers.Merge3(model.$mode.map { _ in () },
+        Publishers.Merge4(model.$mode.map { _ in () },
                           model.$isFullscreen.map { _ in () },
+                          model.$menuBarRevealed.map { _ in () },
                           NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.updatePanel() }
@@ -725,9 +994,31 @@ final class NotchController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] on in
                 guard let self else { return }
-                if on { self.panel.makeKey() } else if self.panel.isKeyWindow { self.panel.resignKey() }
+                if on { self.panel.makeKey() } else { self.giveFocusBack() }
             }
             .store(in: &cancellables)
+
+        // Code tab open: the panel takes keyboard input (prompt field); closed -> give focus back.
+        Publishers.CombineLatest(model.$mode, model.$tab)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] mode, tab in
+                guard let self else { return }
+                if mode == .history && tab == .code {
+                    self.panel.makeKey()
+                } else if !self.model.replying {
+                    self.giveFocusBack()
+                }
+            }
+            .store(in: &cancellables)
+
+        // Remember the app the user was in (their editor / terminal) to hand focus back to it.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { [weak self] n in
+            guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            self?.lastApp = app
+        }
+        lastApp = NSWorkspace.shared.frontmostApplication
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -752,8 +1043,9 @@ final class NotchController {
     /// Window as big as the idle pill (doesn't block the menu bar), grows when there is content.
     private func frame(expanded: Bool) -> NSRect {
         let f = screen.frame
-        let w = expanded ? NotchMetrics.panelWidth : model.notchSize.width
-        let h = expanded ? NotchMetrics.panelHeight + (model.hasNotch ? model.notchSize.height : 0) : model.notchSize.height
+        // Room for a resized Code tab (the window is click-through outside the island).
+        let w = expanded ? max(NotchMetrics.panelWidth, min(f.width, 1400)) : model.notchSize.width
+        let h = expanded ? max(NotchMetrics.panelHeight, f.height - 40) : model.notchSize.height
         return NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h)
     }
 
@@ -771,10 +1063,60 @@ final class NotchController {
         return NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h).insetBy(dx: -2, dy: -2)
     }
 
+    /// The side card in screen coordinates (window coordinates are top-left based).
+    private var sideScreenRect: NSRect {
+        let r = model.sideRect
+        guard r.width > 0 else { return .zero }
+        let f = panel.frame
+        return NSRect(x: f.minX + r.minX, y: f.maxY - r.maxY, width: r.width, height: r.height).insetBy(dx: -2, dy: -2)
+    }
+
     private var hoverWork: DispatchWorkItem?
 
+    private var lastMenuBarCheck = Date.distantPast
+    private var menuBarWork: DispatchWorkItem?
+
+    /// Fullscreen hides the menu bar until the cursor reaches the top. Its status items are only
+    /// on screen while it is down, so check for them (throttled; only while something is fullscreen).
+    private func watchMenuBar() {
+        guard model.isFullscreen else {
+            if model.menuBarRevealed { model.menuBarRevealed = false }
+            return
+        }
+        if Date().timeIntervalSince(lastMenuBarCheck) > 0.15 { checkMenuBar() }
+        // The menu bar slides in / out a moment after the cursor moves: check again afterwards.
+        menuBarWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.checkMenuBar() }
+        menuBarWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
+    }
+
+    private func checkMenuBar() {
+        lastMenuBarCheck = Date()
+        guard model.isFullscreen else {
+            if model.menuBarRevealed { model.menuBarRevealed = false }
+            return
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let f = screen.frame
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? f.height
+        let top = primaryHeight - f.maxY   // top edge of this screen in window-list coordinates
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let shown = list.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) != ownPID,
+                  (w[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.statusWindow)),
+                  let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
+            return abs(r.minY - top) < 2 && r.minX >= f.minX && r.minX < f.maxX
+        }
+        if model.menuBarRevealed != shown { model.menuBarRevealed = shown }
+    }
+
     private func updateMouse() {
-        let inside = model.visible && islandScreenRect.contains(NSEvent.mouseLocation)
+        if modalOpen { return }
+        watchMenuBar()
+        let inside = model.resizing || (model.visible && (islandScreenRect.contains(NSEvent.mouseLocation)
+            || sideScreenRect.contains(NSEvent.mouseLocation)))
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
         if model.hovering != inside {
             model.hovering = inside
@@ -817,6 +1159,7 @@ final class NotchController {
                 && r.width >= target.width - 1 && r.height >= target.height - 1
         }
         if model.isFullscreen != full { model.isFullscreen = full }
+        checkMenuBar()
     }
 
     func layout() {
@@ -966,5 +1309,26 @@ struct HomeView: View {
         }
         .padding(.vertical, 4)
         .foregroundStyle(fg)
+    }
+}
+
+/// Three diagonal lines, like a window's resize corner.
+struct ResizeGripShape: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        for k in [0.0, 0.4, 0.8] {
+            p.move(to: CGPoint(x: r.maxX, y: r.minY + r.height * k))
+            p.addLine(to: CGPoint(x: r.minX + r.width * k, y: r.maxY))
+        }
+        return p
+    }
+}
+
+extension NSCursor {
+    /// The system's diagonal window-resize cursor (falls back to the crosshair).
+    static var diagonalResize: NSCursor {
+        let sel = NSSelectorFromString("_windowResizeNorthWestSouthEastCursor")
+        if NSCursor.responds(to: sel), let c = NSCursor.perform(sel)?.takeUnretainedValue() as? NSCursor { return c }
+        return .crosshair
     }
 }

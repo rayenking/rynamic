@@ -5,6 +5,8 @@ import ApplicationServices
 /// (instantly, without waiting for the database). Needs Accessibility permission.
 final class BannerReader {
     var onBanner: ((NotifItem) -> Void)?
+    /// An icon was captured for an app that isn't on this Mac (app name, icon).
+    var onIcon: ((String, NSImage) -> Void)?
     /// true while the island is showing a notification (not blocked by fullscreen) -> the native banner may be hidden.
     var islandShowsNotifs: (() -> Bool)?
     /// The active reader (for BannerActions).
@@ -155,6 +157,12 @@ final class BannerReader {
         for b in banners {
             guard var item = Self.parse(b) else { continue }
             item.banner = b
+            if item.bundleID == "unknown", PhoneAppIcons.icon(for: item.appName) == nil, let r = item.iconRect,
+               let win = Self.window(of: b), let wf = Self.frame(win) {
+                PhoneAppIcons.capture(name: item.appName, window: win, windowFrame: wf, iconRect: r) { [weak self] img in
+                    self?.onIcon?(item.appName, img)
+                }
+            }
             var acts: CFArray?
             AXUIElementCopyActionNames(b, &acts)
             item.bannerCanReply = ((acts as? [String]) ?? []).contains { $0.lowercased().contains("reply") }
@@ -229,6 +237,18 @@ final class BannerReader {
         return hidden.contains { CFEqual($0.window, w) }
     }
 
+    /// The window that holds a banner element (AXWindow attribute, else walk up the parents).
+    private static func window(of el: AXUIElement) -> AXUIElement? {
+        if let w: AXUIElement = attr(el, kAXWindowAttribute) { return w }
+        var cur = el
+        for _ in 0..<12 {
+            guard let p: AXUIElement = attr(cur, kAXParentAttribute) else { return nil }
+            if (attr(p, kAXRoleAttribute) as String?) == kAXWindowRole as String { return p }
+            cur = p
+        }
+        return nil
+    }
+
     private static func frame(_ w: AXUIElement) -> CGRect? {
         guard let p: AXValue = attr(w, kAXPositionAttribute), let s: AXValue = attr(w, kAXSizeAttribute) else { return nil }
         var pt = CGPoint.zero, sz = CGSize.zero
@@ -265,8 +285,9 @@ final class BannerReader {
     private static func parse(_ banner: AXUIElement) -> NotifItem? {
         var texts: [String] = []
         var imageDescs: [String] = []
+        var imageFrames: [CGRect] = []
         var byID: [String: String] = [:]
-        gather(banner, depth: 0, texts: &texts, images: &imageDescs, byID: &byID)
+        gather(banner, depth: 0, texts: &texts, images: &imageDescs, frames: &imageFrames, byID: &byID)
         let skip: Set<String> = ["now", "sekarang", "baru saja"]
         texts = texts.filter { !$0.isEmpty && !skip.contains($0.lowercased()) && !Self.looksLikeTime($0) }
         guard !texts.isEmpty else { return nil }
@@ -280,28 +301,42 @@ final class BannerReader {
         let desc: String = attr(banner, kAXDescriptionAttribute) ?? ""
         let candidates = imageDescs + [desc]
         let bundleID = resolveBundle(candidates) ?? "unknown"
-        let (name, icon) = bundleID == "unknown"
-            ? (candidates.first(where: { !$0.isEmpty }) ?? "Notification",
-               NSImage(systemSymbolName: "bell.badge", accessibilityDescription: nil) ?? NSImage())
-            : AppInfo.lookup(bundleID)
+        let name: String, icon: NSImage
+        var iconRect: CGRect?
+        if bundleID == "unknown" {
+            // e.g. an iPhone app (iPhone Mirroring): use an icon cut out of an earlier banner.
+            let raw = candidates.first(where: { !$0.isEmpty }) ?? "Notification"
+            name = raw.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? raw
+            icon = PhoneAppIcons.icon(for: name)
+                ?? NSImage(systemSymbolName: "bell.badge", accessibilityDescription: nil) ?? NSImage()
+            // The app icon is the biggest image in the banner.
+            iconRect = imageFrames.filter { $0.width >= 16 && $0.height >= 16 }
+                .max { $0.width * $0.height < $1.width * $1.height }
+            if iconRect == nil { Log.write("icon: no image in banner for \(name) (images=\(imageFrames.count))") }
+        } else {
+            (name, icon) = AppInfo.lookup(bundleID)
+        }
 
-        return NotifItem(id: -Int64(Date().timeIntervalSince1970 * 1000), bundleID: bundleID,
-                         appName: name, icon: icon, title: title, subtitle: subtitle, body: body)
+        var item = NotifItem(id: -Int64(Date().timeIntervalSince1970 * 1000), bundleID: bundleID,
+                             appName: name, icon: icon, title: title, subtitle: subtitle, body: body)
+        item.iconRect = iconRect
+        return item
     }
 
     private static func gather(_ el: AXUIElement, depth: Int, texts: inout [String], images: inout [String],
-                               byID: inout [String: String]) {
+                               frames: inout [CGRect], byID: inout [String: String]) {
         guard depth < 10 else { return }
         let role: String = attr(el, kAXRoleAttribute) ?? ""
         if role == kAXStaticTextRole as String, let v: String = attr(el, kAXValueAttribute) {
             let clean = v.trimmingCharacters(in: .whitespacesAndNewlines)
             texts.append(clean)
             if let id: String = attr(el, "AXIdentifier"), !id.isEmpty { byID[id] = clean }
-        } else if role == kAXImageRole as String, let d: String = attr(el, kAXDescriptionAttribute), !d.isEmpty {
-            images.append(d)
+        } else if role == kAXImageRole as String {
+            if let d: String = attr(el, kAXDescriptionAttribute), !d.isEmpty { images.append(d) }
+            if let f = frame(el) { frames.append(f) }
         }
         for c in (attr(el, kAXChildrenAttribute) as [AXUIElement]?) ?? [] {
-            gather(c, depth: depth + 1, texts: &texts, images: &images, byID: &byID)
+            gather(c, depth: depth + 1, texts: &texts, images: &images, frames: &frames, byID: &byID)
         }
     }
 

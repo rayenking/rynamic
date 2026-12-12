@@ -249,6 +249,10 @@ private struct IslandTab: View {
     @AppStorage("laMute") private var laMute = true
     @AppStorage("laCapsLock") private var laCapsLock = true
     @AppStorage("laGame") private var laGame = true
+    @AppStorage("laOpenCode") private var laOpenCode = true
+    @AppStorage("ocSound") private var ocSound = true
+    @AppStorage("codeTheme") private var codeTheme = "rynamic"
+    @AppStorage("tabCode") private var tabCode = true
 
     var body: some View {
         Form {
@@ -304,6 +308,7 @@ private struct IslandTab: View {
                 Toggle("Shelf (files)", isOn: $tabShelf)
                 Toggle("Calendar", isOn: $homeCalendar)
                 Toggle("Camera mirror", isOn: $homeMirror)
+                Toggle("Code (OpenCode)", isOn: $tabCode)
                 Toggle("Menu", isOn: $tabMenu)
                 Toggle("Volume & brightness icons", isOn: $headerControls)
             } header: {
@@ -326,6 +331,11 @@ private struct IslandTab: View {
                 Toggle("Caps Lock", isOn: $laCapsLock)
                 Toggle("Game opened (Game Mode)", isOn: $laGame)
                 Toggle("Screen unlocked", isOn: $laUnlock)
+                Toggle("OpenCode agent working / needs permission", isOn: $laOpenCode)
+                Toggle("Play a sound when OpenCode finishes or needs you", isOn: $ocSound)
+                Picker("OpenCode code theme", selection: $codeTheme) {
+                    ForEach(CodeTheme.all) { t in Text(t.name).tag(t.id) }
+                }
                 Toggle("Volume & brightness HUD", isOn: $hudEnabled)
                 Toggle("Replace the macOS HUD (needs Accessibility)", isOn: $hudReplaceSystem)
                     .disabled(!hudEnabled).padding(.leading, 16)

@@ -1,34 +1,35 @@
 import SwiftUI
 
-/// Rynamic logo: an R with a pill-shaped hole. Coordinates from assets/icon.svg.
+/// The Rynamic logo: a bold rounded "R" monogram (same outline as assets/icon.svg).
 struct RynamicMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        let box = CGRect(x: 305, y: 306, width: 415, height: 411)
-        var stem = Path(); stem.addRoundedRect(in: CGRect(x: 305, y: 306, width: 110, height: 411),
-                                               cornerSize: CGSize(width: 22, height: 22))
-        var bowl = Path()
-        bowl.move(to: CGPoint(x: 327, y: 306))
-        bowl.addLine(to: CGPoint(x: 588, y: 306))
-        bowl.addArc(center: CGPoint(x: 588, y: 425.5), radius: 119.5,
-                    startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
-        bowl.addLine(to: CGPoint(x: 327, y: 545))
-        bowl.closeSubpath()
-        var leg = Path()
-        leg.move(to: CGPoint(x: 455, y: 500))
-        leg.addLine(to: CGPoint(x: 600, y: 500))
-        leg.addLine(to: CGPoint(x: 708, y: 666))
-        leg.addQuadCurve(to: CGPoint(x: 708, y: 703), control: CGPoint(x: 720, y: 686))
-        leg.addQuadCurve(to: CGPoint(x: 680, y: 717), control: CGPoint(x: 698, y: 717))
-        leg.addLine(to: CGPoint(x: 626, y: 717))
-        leg.addQuadCurve(to: CGPoint(x: 600, y: 705), control: CGPoint(x: 610, y: 717))
-        leg.addLine(to: CGPoint(x: 461, y: 545))
-        leg.closeSubpath()
-        var counter = Path()
-        counter.addRoundedRect(in: CGRect(x: 377, y: 376, width: 252, height: 100), cornerSize: CGSize(width: 50, height: 50))
+    /// Outline in SVG path syntax (M/L/Q/Z), drawn in a 1000×1000 box.
+    private static let outline = "M514.0 680.3L509.4 681.0L517.2 696.2Q525.0 711.5 540.0 732.9Q554.9 754.4 641.0 859.3Q727.1 964.3 735.2 971.7Q743.3 979.2 754.1 985.7Q764.8 992.2 776.8 995.8Q788.8 999.4 818.7 999.7Q848.6 1000.0 858.0 998.1Q867.4 996.1 878.2 990.9Q888.9 985.7 892.5 983.1Q896.0 980.5 906.1 969.5Q916.2 958.4 921.1 947.4Q925.9 936.3 927.9 924.3Q929.8 912.3 927.9 898.0Q925.9 883.7 921.7 873.9Q917.5 864.2 908.1 851.9Q898.6 839.5 847.3 781.0Q796.0 722.5 781.7 708.3Q767.4 694.0 758.9 689.4Q750.5 684.9 740.1 682.3Q729.7 679.7 624.1 679.7Q518.5 679.7 514.0 680.3ZM228.4 288.2Q217.7 285.3 205.3 285.3Q193.0 285.3 183.9 286.9Q174.8 288.5 166.3 291.1Q157.9 293.7 139.7 302.5Q121.5 311.2 107.2 321.6Q92.9 332.0 78.9 346.0Q65.0 360.0 55.6 373.0Q46.1 386.0 38.0 402.2Q29.9 418.5 24.7 436.3Q19.5 454.2 18.2 464.3Q16.9 474.3 16.9 688.1Q16.9 901.9 19.5 913.9Q22.1 925.9 26.3 935.0Q30.5 944.1 36.4 952.6Q42.2 961.0 47.1 965.9Q52.0 970.8 61.7 978.2Q71.5 985.7 78.9 989.3Q86.4 992.9 97.1 995.8Q107.9 998.7 119.6 999.4Q131.3 1000.0 142.9 998.1Q154.6 996.1 166.0 991.6Q177.4 987.0 185.2 981.8Q193.0 976.6 200.5 969.5Q207.9 962.3 214.7 952.6Q221.6 942.8 224.8 935.7Q228.1 928.5 230.7 918.8Q233.3 909.0 233.9 904.2Q234.6 899.3 234.9 683.6Q235.2 467.8 237.2 457.1Q239.1 446.4 242.0 437.9Q245.0 429.5 249.2 421.4Q253.4 413.3 260.9 402.9Q268.4 392.5 271.6 385.6Q274.9 378.8 277.1 369.1Q279.4 359.3 279.4 352.5Q279.4 345.7 276.8 335.6Q274.2 325.5 270.6 319.0Q267.1 312.5 262.8 308.0Q258.6 303.4 248.9 297.3Q239.1 291.1 228.4 288.2ZM26.0 68.2Q20.8 78.0 17.5 89.3Q14.3 100.7 13.6 114.7Q13.0 128.7 14.9 138.4Q16.9 148.1 20.5 156.9Q24.0 165.7 32.2 177.1Q40.3 188.4 49.4 196.2Q58.5 204.0 68.6 209.6Q78.6 215.1 88.7 218.3Q98.8 221.6 109.8 223.2Q120.9 224.8 398.6 224.2Q676.4 223.5 683.6 224.5Q690.7 225.5 696.9 227.4Q703.1 229.4 711.8 233.6Q720.6 237.8 731.6 247.6Q742.7 257.3 747.2 263.5Q751.8 269.7 756.0 278.8Q760.2 287.8 762.8 298.6Q765.4 309.3 765.4 322.9Q765.4 336.6 763.5 346.7Q761.5 356.7 757.3 367.8Q753.1 378.8 747.2 387.3Q741.4 395.7 733.9 403.2Q726.4 410.7 716.4 416.8Q706.3 423.0 698.5 425.6Q690.7 428.2 683.6 429.5Q676.4 430.8 527.6 430.5Q378.8 430.1 371.3 431.1Q363.9 432.1 356.1 434.4Q348.3 436.6 339.5 441.2Q330.7 445.7 325.5 449.6Q320.3 453.5 310.9 464.9Q301.5 476.3 295.6 488.6Q289.8 501.0 287.5 514.0Q285.3 527.0 285.6 539.0Q285.9 551.0 287.5 558.5Q289.1 566.0 291.7 572.8Q294.3 579.6 300.5 589.7Q306.7 599.7 313.8 606.9Q321.0 614.0 333.0 621.2Q345.0 628.3 358.0 631.3Q371.0 634.2 531.2 633.9Q691.4 633.5 711.5 631.6Q731.6 629.6 754.4 624.8Q777.1 619.9 793.7 614.0Q810.3 608.2 823.6 601.7Q836.9 595.2 847.0 589.0Q857.1 582.8 872.0 571.2Q886.9 559.5 899.3 546.5Q911.6 533.5 922.4 519.2Q933.1 504.9 941.8 489.6Q950.6 474.3 956.5 461.0Q962.3 447.7 967.8 431.4Q973.4 415.2 978.6 391.5Q983.8 367.8 985.4 348.6Q987.0 329.4 987.0 311.9Q987.0 294.3 985.1 275.2Q983.1 256.0 979.5 238.8Q976.0 221.6 971.1 206.3Q966.2 191.0 961.0 179.0Q955.8 167.0 947.7 151.7Q939.6 136.5 928.5 120.9Q917.5 105.3 911.6 98.4Q905.8 91.6 895.4 81.2Q885.0 70.8 870.7 59.5Q856.4 48.1 844.1 40.6Q831.7 33.1 813.5 25.0Q795.3 16.9 777.8 11.7Q760.2 6.5 735.5 3.2Q710.9 0.0 423.7 0.0Q136.5 0.0 128.3 1.0Q120.2 1.9 109.8 4.5Q99.4 7.1 90.3 11.0Q81.2 14.9 73.4 19.5Q65.6 24.0 57.2 30.9Q48.7 37.7 43.5 43.2Q38.3 48.7 34.8 53.6Q31.2 58.5 26.0 68.2Z"
 
-        let r = stem.union(bowl).union(leg).subtracting(counter)
+    private static let path: Path = {
+        var p = Path()
+        let scanner = Scanner(string: outline)
+        scanner.charactersToBeSkipped = .whitespaces
+        func pt() -> CGPoint? {
+            guard let x = scanner.scanDouble(), let y = scanner.scanDouble() else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        while !scanner.isAtEnd {
+            guard let c = scanner.scanCharacter() else { break }
+            switch c {
+            case "M": if let a = pt() { p.move(to: a) }
+            case "L": if let a = pt() { p.addLine(to: a) }
+            case "Q": if let c1 = pt(), let a = pt() { p.addQuadCurve(to: a, control: c1) }
+            case "Z": p.closeSubpath()
+            default: break
+            }
+        }
+        return p
+    }()
+
+    func path(in rect: CGRect) -> Path {
+        let box = Self.path.boundingRect
         let s = min(rect.width / box.width, rect.height / box.height)
         let t = CGAffineTransform(translationX: rect.midX - box.midX * s, y: rect.midY - box.midY * s).scaledBy(x: s, y: s)
-        return r.applying(t)
+        return Self.path.applying(t)
     }
 }
