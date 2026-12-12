@@ -12,7 +12,8 @@
 
 Rynamic shows notifications from every app in a small island at the top center of the
 screen (in the notch, or a drawn notch on Macs without one), in place of the built-in
-banners. It also hosts live activities, media controls, a file shelf and a few quick tools.
+banners. It also hosts live activities, media controls, a file shelf, a few quick tools and
+a chat with your local [OpenCode](https://opencode.ai) agent.
 
 Written in Swift with SwiftUI and AppKit. Free and open source under the MIT License.
 
@@ -50,6 +51,10 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   island) and **Close**.
 - History of recent notifications: hover for ×, swipe left to delete, *Clear all*, and
   auto-removal after a configurable number of minutes.
+- Notifications from the same app and sender stack like on iPhone. Click a stack to
+  expand it.
+- Notifications from iPhone apps (iPhone Mirroring) get the app's real icon, taken from
+  the banner the first time it appears.
 - Reads system banners instantly through Accessibility (optional) and can hide them.
 - App list with a button that opens each app's notification page in System Settings.
 
@@ -67,6 +72,7 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 - **Mirror**: camera mirror that turns on while the tab is open.
 - **Shelf**: drop files on the island to hold them, drag them out later, or send them
   with AirDrop.
+- **Code**: chat with OpenCode (see below).
 - **Menu**: capture area or screen (save, copy to clipboard, or both), record the screen,
   screenshot toolbar, color picker, sleep display, Notification Center and a timer.
 
@@ -76,6 +82,31 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   audio device connected or disconnected, mute and unmute, Caps Lock, a game opening
   (Game Mode), and screen unlocked. Each one can be turned off.
 - Volume and brightness HUD, which can optionally replace the macOS HUD.
+
+### Code tab (OpenCode)
+
+The Code tab is a small client for the [OpenCode](https://opencode.ai) background service
+running on your Mac (`opencode service`). Rynamic finds it with `opencode service status`
+and signs in with the password in `~/.config/opencode/service.json`.
+
+- Chat with streaming replies, Markdown, tool calls with diffs, and code blocks you can
+  select and copy (⌘C) or copy with one click.
+- Switch folders and sessions from searchable pop-ups. Delete a session from its row.
+- **+** starts a new session, which is created on the server with your first message
+  and keeps the agent and model you used last.
+- Pick the agent and model, run slash commands (`/new`, `/compact`, `/undo`, `/theme`,
+  `/web` and your custom commands).
+- Answer OpenCode's questions and permission requests right in the island.
+- Context usage: a ring shows how full the context window is. Click it for a breakdown
+  beside the island and a **Compact now** button.
+- Code block themes: Rynamic, Monokai, Dracula, One Dark, GitHub, Nord, Tokyo Night,
+  Solarized and Catppuccin.
+- Optional sounds when OpenCode finishes, fails or needs you. While it works, the idle
+  pill shows what it is doing.
+- The compass button opens OpenCode web in your browser, already signed in through a
+  one-time pairing link.
+- Drag the bottom-right corner to resize the chat. When the island closes, keyboard focus
+  goes back to the app you were using.
 
 ### Open and Reply
 
@@ -103,6 +134,8 @@ required, Instant mode).
 
 - macOS 14 or later (developed on macOS 26)
 - Xcode Command Line Tools (Swift 5.9+)
+- For the Code tab: [OpenCode](https://opencode.ai) with its background service running
+  (optional)
 
 Rynamic is not notarized, so there is no prebuilt download yet: build it from source as
 shown below.
@@ -146,7 +179,7 @@ rm key.pem id.p12 cert.cnf
 | **Accessibility** | Reading and hiding system banners, Open and Reply, replacing the system HUD | For Instant mode |
 | **Calendars** | Showing events on the Calendar tab | Optional |
 | **Camera** | The Mirror tab | Optional |
-| **Screen Recording** | Screen recording from the Menu tab | Optional |
+| **Screen Recording** | Screen recording from the Menu tab, and app icons for iPhone notifications | Optional |
 
 Grant them in **System Settings → Privacy & Security**, then reopen Rynamic.
 
