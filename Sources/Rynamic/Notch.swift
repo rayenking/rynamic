@@ -83,8 +83,13 @@ final class NotchModel: ObservableObject {
     }
     private var hideWork: DispatchWorkItem?
     var hovering = false {
-        didSet { hovering ? hideWork?.cancel() : scheduleHide() }
+        didSet {
+            hovering ? hideWork?.cancel() : scheduleHide()
+            if hoverIdle != hovering { hoverIdle = hovering }
+        }
     }
+    /// The cursor is over the island: the idle pill grows a little and shows more (Settings -> Idle).
+    @Published var hoverIdle = false
 
     private var d: UserDefaults { .standard }
 
@@ -329,7 +334,8 @@ struct NotchView: View {
         if !model.expanded && model.hasNotch { return .black }
         return themed
     }
-    private var fg: Color { IslandColors.foreground(for: themed) }
+    private var fg: Color { IslandColors.isSantoryu(colorMode) ? IslandColors.santoryuText : IslandColors.foreground(for: themed) }
+    private var accent: Color? { IslandColors.isSantoryu(colorMode) ? IslandColors.santoryuAccent : nil }
     @AppStorage("logoSize") private var logoSize = 10.0
     @AppStorage("tabIconSize") private var tabIconSize = 13.0
     @AppStorage("homeCalendar") private var showCalendarTab = true
@@ -356,7 +362,14 @@ struct NotchView: View {
     /// "notch" style: attached to the top edge, only the bottom corners are rounded.
     @AppStorage("islandStyle") private var islandStyle = "notch"
     private var floating: Bool { islandStyle == "island" }
-    private var idleHeight: CGFloat { floating ? max(12, model.notchSize.height - 4) : model.notchSize.height }
+    private var idleHeight: CGFloat {
+        (floating ? max(12, model.notchSize.height - 4) : model.notchSize.height) + hoverGrowth
+    }
+    /// Extra size of the idle pill under the cursor ("idleHoverGrow" points; 0 = off).
+    @AppStorage("idleHoverGrow") private var idleHoverGrow = 3.0
+    private var hoverGrowth: CGFloat {
+        model.mode == .idle && model.hoverIdle && !model.hasNotch && !activity.hasActivity ? CGFloat(idleHoverGrow) : 0
+    }
     private var floatGap: CGFloat {
         guard floating else { return 0 }
         return (model.hasNotch ? model.notchSize.height : 0) + (model.expanded ? 6 : 2)
@@ -373,7 +386,7 @@ struct NotchView: View {
     private var width: CGFloat {
         switch model.mode {
         case .idle:
-            guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width }
+            guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width + hoverGrowth * 2 }
             let want: CGFloat = activity.hud != nil ? 240 : activity.flash != nil ? 280
                 : activity.openCodeAttention ? 280
                 : activity.recordingStart != nil ? 220 : activity.timerActive ? 170
@@ -437,8 +450,15 @@ struct NotchView: View {
         .animation(Self.morph, value: activity.hasActivity)
         .animation(.spring(response: 0.45, dampingFraction: 0.7), value: activity.burst)
         .animation(.easeInOut(duration: 0.25), value: bg)
+        .onChange(of: colorMode) { _, m in
+            // Santoryu brings its own code colors; leaving it goes back to the default.
+            let d = UserDefaults.standard
+            if IslandColors.isSantoryu(m) { d.set(m, forKey: "codeTheme") }
+            else if IslandColors.isSantoryu(d.string(forKey: "codeTheme") ?? "") { d.set("rynamic", forKey: "codeTheme") }
+        }
         .animation(.spring(response: 0.38, dampingFraction: 0.8), value: islandStyle)
         .animation(.easeInOut(duration: 0.25), value: model.visible)
+        .animation(.spring(response: 0.32, dampingFraction: 0.72), value: model.hoverIdle)
     }
 
     /// New content appears a little after the island starts growing; old content fades quickly.
@@ -502,10 +522,15 @@ struct NotchView: View {
         } else if !model.hasNotch {
             HStack(spacing: 7) {
                 if logoSize > 0 {
-                    RynamicMark().fill(fg.opacity(0.85)).frame(width: logoSize, height: logoSize)
+                    if let accent {
+                        SantoryuLogo(body_: fg, slashes: accent)
+                            .frame(width: logoSize * SantoryuLogo.aspect, height: logoSize)
+                    } else {
+                        RynamicMark().fill(fg.opacity(0.85)).frame(width: logoSize, height: logoSize)
+                    }
                 }
                 Spacer(minLength: 4)
-                IdleInfo(fg: fg, bg: bg, historyCount: model.history.count)
+                IdleInfo(fg: fg, bg: bg, historyCount: model.history.count, hovered: hoverGrowth > 0 || (model.hoverIdle && model.mode == .idle))
             }
             .padding(.horizontal, floating ? idleHeight / 2 : 11)
             .frame(height: idleHeight)
@@ -565,9 +590,10 @@ struct NotchView: View {
 
             if model.replying {
                 HStack(spacing: 8) {
-                    TextField("Reply…", text: $model.replyText)
+                    TextField("", text: $model.replyText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
+                        .islandPlaceholder("Reply…", show: model.replyText.isEmpty, fg: fg, size: 13)
                         .padding(.horizontal, 10).padding(.vertical, 7)
                         .background(RoundedRectangle(cornerRadius: 9).fill(fg.opacity(0.1)))
                         .focused($replyFocused)
@@ -743,13 +769,24 @@ struct NotchView: View {
             // The logo is the "R": it sits on the baseline, tight against "ynamic".
             if !controlsOpen {
                 // The logo is the "R": it sits on the baseline, tight against "ynamic".
-                HStack(alignment: .firstTextBaseline, spacing: 0.5) {
-                    RynamicMark().fill(fg)
-                        .frame(width: 10.6, height: 10.6)
-                        .alignmentGuide(.firstTextBaseline) { d in d[.bottom] }
-                    Text("ynamic").font(.system(size: 15, weight: .bold)).kerning(-0.2)
+                if let accent {
+                    // Santoryu: the slashed "R" logo stands in for the R, like the default mark.
+                    HStack(alignment: .firstTextBaseline, spacing: 1) {
+                        SantoryuLogo(body_: fg, slashes: accent)
+                            .frame(width: 11 * SantoryuLogo.aspect, height: 11)
+                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] }
+                        Text("ynamic").font(.system(size: 15, weight: .bold)).kerning(-0.2)
+                    }
+                    .transition(.opacity)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 0.5) {
+                        RynamicMark().fill(fg)
+                            .frame(width: 10.6, height: 10.6)
+                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] }
+                        Text("ynamic").font(.system(size: 15, weight: .bold)).kerning(-0.2)
+                    }
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
                 Spacer(minLength: 8)
                 if model.tab == .code && model.mode == .history {
                     OCSessionPill(fg: fg, bg: bg).transition(.opacity)
@@ -757,7 +794,7 @@ struct NotchView: View {
                 }
             }
             if showHeaderControls {
-                SystemControls(fg: fg, active: $controlsOpen)
+                SystemControls(fg: fg, active: $controlsOpen, hovering: model.hoverIdle)
             }
             BatteryBadge(fg: fg, bg: bg).padding(.leading, 4)
         }
@@ -768,10 +805,10 @@ struct NotchView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: tabIconSize, weight: selected ? .semibold : .medium))
-                .foregroundStyle(fg.opacity(selected ? 1 : 0.7))
+                .foregroundStyle(selected && accent != nil ? bg : fg.opacity(selected ? 1 : 0.7))
                 .frame(width: tabIconSize * 2.4, height: tabIconSize * 2.25)
                 .background(RoundedRectangle(cornerRadius: tabIconSize * 0.7, style: .continuous)
-                    .fill(fg.opacity(selected ? 0.1 : 0)))
+                    .fill(selected ? (accent ?? fg.opacity(0.1)) : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1242,7 +1279,9 @@ struct IdleInfo: View {
     let fg: Color
     let bg: Color
     let historyCount: Int
+    var hovered = false
     @AppStorage("idleShowBatteryPercent") private var showPercent = true
+    @AppStorage("idleHoverPercent") private var hoverPercent = true
     @AppStorage("idleShowCount") private var showCount = false
     @AppStorage("idleShowDate") private var showDate = false
     @AppStorage("idleShowClock") private var showClock = false
@@ -1268,9 +1307,11 @@ struct IdleInfo: View {
                     }
                 }
             }
-            if showBattery, let p = battery.percent {
+            if showBattery || (hovered && hoverPercent), let p = battery.percent {
                 HStack(spacing: 4) {
-                    if showPercent { Text("\(p)%") }
+                    if (showBattery && showPercent) || (hovered && hoverPercent) {
+                        Text("\(p)%").transition(.opacity.combined(with: .scale(scale: 0.7, anchor: .trailing)))
+                    }
                     BatteryGlyph(percent: p, charging: battery.charging, fg: fg, bg: bg)
                 }
             }

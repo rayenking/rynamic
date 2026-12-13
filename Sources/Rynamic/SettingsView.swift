@@ -258,10 +258,22 @@ private struct IslandTab: View {
     var body: some View {
         Form {
             Section("Color") {
-                Picker("Island color", selection: $colorMode) {
+                Picker("Island color", selection: Binding(
+                    get: { IslandColors.isSantoryu(colorMode) ? "custom" : colorMode },
+                    set: { colorMode = $0 })) {
                     Text("Reverse of system").tag("reverse")
                     Text("Match system").tag("system")
                     Text("Custom").tag("custom")
+                }
+                if colorMode == "custom" || IslandColors.isSantoryu(colorMode) {
+                    Picker("Theme", selection: $colorMode) {
+                        Text("Custom color").tag("custom")
+                        Text("Santoryu Dark").tag("santoryu")
+                        Text("Santoryu Light").tag("santoryu-light")
+                    }
+                }
+                if IslandColors.isSantoryu(colorMode) {
+                    AgentAvatarRow()
                 }
                 if colorMode == "custom" {
                     HStack {
@@ -341,6 +353,9 @@ private struct IslandTab: View {
                 Group {
                     Toggle("Show OpenCode activity in the idle island", isOn: $laOpenCode)
                     Toggle("Play a sound when OpenCode finishes or needs you", isOn: $ocSound)
+                    if ocSound {
+                        ForEach(OCSound.cues, id: \.id) { c in OCSoundPicker(cue: c.id, title: "\(c.title) sound") }
+                    }
                     Picker("Code theme", selection: $codeTheme) {
                         ForEach(CodeTheme.all) { t in Text(t.name).tag(t.id) }
                     }
@@ -457,6 +472,24 @@ private struct SetupGuide: View {
             Text(a)
             Text(b).foregroundStyle(.secondary)
             Text(c).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Settings row: pick or clear the picture shown in the Santoryu agent pill.
+private struct AgentAvatarRow: View {
+    @ObservedObject private var avatar = AgentAvatar.shared
+
+    var body: some View {
+        HStack {
+            Text("Agent avatar")
+            Spacer()
+            if let img = avatar.image {
+                Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: 22, height: 22).clipShape(Circle())
+                Button("Remove") { avatar.remove() }
+            }
+            Button(avatar.image == nil ? "Choose…" : "Change…") { avatar.choose() }
         }
     }
 }

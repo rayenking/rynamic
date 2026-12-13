@@ -45,25 +45,7 @@ struct OCMarkdownView: View {
                 }
             }
         case .code(let lang, let code):
-            VStack(alignment: .leading, spacing: 0) {
-                let theme = CodeTheme.named(codeTheme)
-                HStack {
-                    Text(lang.isEmpty ? "code" : lang).font(.system(size: base - 2.5, weight: .semibold))
-                        .foregroundStyle(theme.textColor(fg).opacity(0.9))
-                    Spacer()
-                    OCCopyButton(text: code, fg: theme.textColor(fg), size: base - 3)
-                }
-                .padding(.horizontal, 10).padding(.top, 6)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(OCSyntax.highlight(code, lang: lang, theme: theme, fg: fg))
-                        .font(.system(size: base - 1.5, design: .monospaced))
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 8)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(CodeTheme.named(codeTheme).backgroundColor(fg)))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(fg.opacity(0.08), lineWidth: 1))
+            OCCodeBlock(code: code, lang: lang, theme: CodeTheme.named(codeTheme), fg: fg, size: base - 1.5)
         case .table(let header, let rows):
             table(header, rows)
         case .quote(let t):
@@ -233,6 +215,7 @@ struct OCCopyButton: View {
     let text: String
     let fg: Color
     var size: CGFloat = 10
+    var icon = true
     @State private var copied = false
 
     var body: some View {
@@ -243,7 +226,7 @@ struct OCCopyButton: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                if icon || copied { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
                 Text(copied ? "Copied" : "Copy")
             }
             .font(.system(size: size, weight: .semibold))
@@ -252,5 +235,132 @@ struct OCCopyButton: View {
         }
         .buttonStyle(.plain)
         .help("Copy to clipboard")
+    }
+}
+
+/// A fenced code block: line numbers, a hairline border, a Copy chip in the corner,
+/// and green / red rows for added / removed lines in diffs.
+struct OCCodeBlock: View {
+    let code: String
+    let lang: String
+    let theme: CodeTheme
+    let fg: Color
+    var size: CGFloat = 11
+    /// Diffs only: the language of the changed file, for syntax colors inside each line.
+    var syntax: String = ""
+    /// false: the gutter shows only +/- markers (tool diffs carry no real line numbers).
+    var numbered = true
+    /// Inside another card (tool rows): no border, corners or Copy chip of its own.
+    var embedded = false
+
+    private enum Kind { case plain, added, removed }
+    private struct Row { let number: String; let kind: Kind; let text: AttributedString }
+
+    private var isDiff: Bool { ["diff", "patch"].contains(lang.lowercased()) }
+    private var rowHeight: CGFloat { (size * 1.75).rounded() }
+
+    private var rows: [Row] {
+        var src = code
+        while src.hasSuffix("\n") { src.removeLast() }
+        let lines = src.components(separatedBy: "\n")
+        if isDiff {
+            // The +/- marker moves into the gutter; added and context lines are numbered.
+            var n = 0
+            return lines.map { line in
+                let kind: Kind = line.hasPrefix("+") && !line.hasPrefix("+++") ? .added
+                    : line.hasPrefix("-") && !line.hasPrefix("---") ? .removed : .plain
+                var body = kind == .plain ? line : String(line.dropFirst())
+                if !numbered, kind != .plain, body.hasPrefix(" ") { body.removeFirst() }
+                if kind != .removed { n += 1 }
+                var a: AttributedString
+                if syntax.isEmpty {
+                    a = AttributedString(body.isEmpty ? " " : body)
+                    a.foregroundColor = theme.textColor(fg)
+                } else {
+                    a = body.isEmpty ? AttributedString(" ") : OCSyntax.highlight(body, lang: syntax, theme: theme, fg: fg)
+                }
+                let num = kind == .added ? "+" : kind == .removed ? "\u{2212}" : numbered ? "\(n)" : ""
+                return Row(number: num, kind: kind, text: a)
+            }
+        }
+        // Highlight the whole block once (so multi-line comments and strings stay colored), then split.
+        let full = OCSyntax.highlight(src, lang: lang, theme: theme, fg: fg)
+        var out: [Row] = [], start = full.startIndex, i = 1
+        var idx = full.startIndex
+        while idx < full.endIndex {
+            if full.characters[idx] == "\n" {
+                out.append(Row(number: "\(i)", kind: .plain, text: line(full[start..<idx]))); i += 1
+                start = full.characters.index(after: idx)
+            }
+            idx = full.characters.index(after: idx)
+        }
+        out.append(Row(number: "\(i)", kind: .plain, text: line(full[start..<full.endIndex])))
+        return out
+    }
+
+    private func line(_ s: AttributedSubstring) -> AttributedString {
+        s.characters.isEmpty ? AttributedString(" ") : AttributedString(s)
+    }
+
+    private func tint(_ k: Kind) -> Color {
+        switch k {
+        case .added:
+            if let t = theme.additionTint { return t }
+            return Color(red: 0.36, green: 0.72, blue: 0.36).opacity(theme.isLight ? 0.2 : 0.22)
+        case .removed:
+            if let t = theme.removalTint { return t }
+            return Color(red: 0.88, green: 0.36, blue: 0.36).opacity(theme.isLight ? 0.16 : 0.2)
+        case .plain: return .clear
+        }
+    }
+
+    var body: some View {
+        let rows = rows
+        let text = theme.textColor(fg)
+        let gutter = numbered ? max(2, rows.last?.number.count ?? 2) : 1
+        let font = Font.system(size: size, design: .monospaced)
+        HStack(alignment: .top, spacing: 0) {
+            // Gutter
+            VStack(alignment: .trailing, spacing: 0) {
+                ForEach(rows.indices, id: \.self) { i in
+                    Text(rows[i].number).font(font).foregroundStyle(text.opacity(0.45))
+                        .frame(height: rowHeight)
+                }
+            }
+            .frame(width: CGFloat(gutter) * size * 0.62 + 6, alignment: .trailing)
+            .padding(.leading, 12).padding(.trailing, 14)
+            // Code scrolls sideways; the gutter stays.
+            ScrollView(.horizontal, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows.indices, id: \.self) { i in
+                        Text(rows[i].text).font(font).fixedSize().frame(height: rowHeight, alignment: .leading)
+                    }
+                }
+                .padding(.trailing, 56)
+                .textSelection(.enabled)
+            }
+        }
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .top) {
+            // Full-width row tints, behind both the gutter and the code.
+            VStack(spacing: 0) {
+                ForEach(rows.indices, id: \.self) { i in tint(rows[i].kind).frame(height: rowHeight) }
+            }
+            .padding(.vertical, 9)
+        }
+        .overlay(alignment: .topTrailing) {
+            if !embedded {
+            OCCopyButton(text: code, fg: text, size: size - 2.5, icon: false)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(text.opacity(0.08)))
+                .padding(6)
+                .help(lang.isEmpty ? "Copy" : "Copy \(lang)")
+            }
+        }
+        .background(theme.backgroundColor(fg))
+        .clipShape(RoundedRectangle(cornerRadius: embedded ? 0 : 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(text.opacity(embedded ? 0 : 0.14), lineWidth: 1))
     }
 }

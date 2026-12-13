@@ -20,6 +20,8 @@ struct IslandSettingsView: View {
     @AppStorage("idleShowClock") private var idleShowClock = false
     @AppStorage("idleShowDate") private var idleShowDate = false
     @AppStorage("idleShowCount") private var idleShowCount = false
+    @AppStorage("idleHoverGrow") private var idleHoverGrow = 3.0
+    @AppStorage("idleHoverPercent") private var idleHoverPercent = true
     @AppStorage("screenshotMode") private var screenshotMode = "file"
     @AppStorage("laCharging") private var laCharging = true
     @AppStorage("laDevice") private var laDevice = true
@@ -92,10 +94,16 @@ struct IslandSettingsView: View {
                                      options: [("Notch", "notch"), ("Island", "island")])
                         }
                         line("Color") {
-                            Segments(fg: fg, selection: $colorMode,
+                            // Santoryu themes live under Custom.
+                            Segments(fg: fg, selection: Binding(
+                                get: { IslandColors.isSantoryu(colorMode) ? "custom" : colorMode },
+                                set: { colorMode = $0 }),
                                      options: [("Reverse", "reverse"), ("System", "system"), ("Custom", "custom")])
                         }
                         swatches
+                        if colorMode == "custom" || IslandColors.isSantoryu(colorMode) {
+                            themeChips
+                        }
                     }
             case "size":
                     card("Size") {
@@ -112,6 +120,10 @@ struct IslandSettingsView: View {
                         line("Clock") { Switch(fg: fg, bg: bg, isOn: $idleShowClock) }
                         line("Date") { Switch(fg: fg, bg: bg, isOn: $idleShowDate) }
                         line("Notification count") { Switch(fg: fg, bg: bg, isOn: $idleShowCount) }
+                    }
+                    card("On hover") {
+                        line("Grow") { ValueSlider(fg: fg, value: $idleHoverGrow, range: 0...10, step: 1, unit: "pt", zeroLabel: "off") }
+                        line("Battery percentage") { Switch(fg: fg, bg: bg, isOn: $idleHoverPercent) }
                         Text("If it doesn't fit, make the island wider under Size.")
                             .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
                     }
@@ -138,6 +150,11 @@ struct IslandSettingsView: View {
                         Group {
                             line("Activity in idle island") { Switch(fg: fg, bg: bg, isOn: $laOpenCode) }
                             line("Sounds") { Switch(fg: fg, bg: bg, isOn: $ocSound) }
+                            if ocSound {
+                                ForEach(OCSound.cues, id: \.id) { c in
+                                    OCSoundPicker(cue: c.id, title: c.title, fg: fg, compact: true).padding(.leading, 8)
+                                }
+                            }
                             line("Code theme") {
                             Menu {
                                 ForEach(CodeTheme.all) { t in
@@ -256,6 +273,31 @@ struct IslandSettingsView: View {
             }
         }
         .padding(.top, 2)
+    }
+
+    /// Theme presets under Custom: tap one to use it, tap it again to go back to the custom color.
+    private var themeChips: some View {
+        HStack(spacing: 6) {
+            Text("Theme").font(.system(size: 11)).foregroundStyle(fg.opacity(0.6))
+            Spacer(minLength: 0)
+            themeChip("Santoryu Dark", mode: "santoryu", base: "#101812", accent: "#80B96A")
+            themeChip("Santoryu Light", mode: "santoryu-light", base: "#EEEAE1", accent: "#4F7A42")
+        }
+    }
+
+    private func themeChip(_ name: String, mode: String, base: String, accent: String) -> some View {
+        let on = colorMode == mode
+        return HStack(spacing: 6) {
+            Circle().fill(Color(hex: base)).frame(width: 13, height: 13)
+                .overlay(Circle().fill(Color(hex: accent)).frame(width: 5, height: 5))
+                .overlay(Circle().strokeBorder(fg.opacity(0.3), lineWidth: 1))
+            Text(name).font(.system(size: 11, weight: on ? .semibold : .regular))
+                .foregroundStyle(fg.opacity(on ? 1 : 0.7))
+        }
+        .padding(.leading, 5).padding(.trailing, 9).padding(.vertical, 4)
+        .background(Capsule().fill(fg.opacity(on ? 0.18 : 0.07)))
+        .contentShape(Capsule())
+        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { colorMode = on ? "custom" : mode } }
     }
 
     // MARK: - Layout

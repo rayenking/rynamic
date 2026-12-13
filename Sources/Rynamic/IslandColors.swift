@@ -8,8 +8,24 @@ enum IslandColors {
     static let savedKey = "savedColors"       // "#RRGGBB,#RRGGBB,..."
     static let defaultCustom = "#5E5CE6"
 
+    // Santoryu: ink green, ivory text, moss accent (with gold and burgundy in code).
+    // Santoryu Light: the same palette on washi paper, with a deeper moss for contrast.
+    static func isSantoryu(_ mode: String) -> Bool { mode == "santoryu" || mode == "santoryu-light" }
+    private static var light: Bool { UserDefaults.standard.string(forKey: modeKey) == "santoryu-light" }
+    static var santoryuBase: Color { Color(hex: light ? "#EEEAE1" : "#101812") }
+    static var santoryuPanel: Color { Color(hex: light ? "#E1DCCD" : "#1B2920") }
+    static var santoryuText: Color { Color(hex: light ? "#19231B" : "#F2F0E8") }
+    static var santoryuAccent: Color { Color(hex: light ? "#4F7A42" : "#80B96A") }
+
+    /// The theme's accent color, when the island theme has one (Santoryu).
+    static var accent: Color? {
+        isSantoryu(UserDefaults.standard.string(forKey: modeKey) ?? "") ? santoryuAccent : nil
+    }
+
     static func background(mode: String, custom: String, dark: Bool) -> Color {
         switch mode {
+        case "santoryu": return Color(hex: "#101812")
+        case "santoryu-light": return Color(hex: "#EEEAE1")
         case "system": return dark ? Color(hex: "#1C1C1E") : Color(hex: "#F5F5F7")
         case "custom": return Color(hex: custom)
         default:       return dark ? .white : .black   // reverse

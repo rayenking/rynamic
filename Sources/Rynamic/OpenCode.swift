@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Client for the local OpenCode server (v2 HTTP API + SSE event stream).
 /// Finds the background service with `opencode service status`, signs in with the password
@@ -117,6 +118,18 @@ final class OpenCodeClient: ObservableObject {
         }
     }
     @Published var draft = ""
+    /// Files and images attached to the next prompt.
+    @Published var attachments: [Attachment] = []
+    /// Attachments sent with each user message, by item id, so they can be looked at again.
+    @Published var sentFiles: [String: [Attachment]] = [:]
+
+    struct Attachment: Identifiable, Equatable {
+        let id = UUID()
+        let name: String
+        /// file:// for files on this Mac (the server runs here too), data: for pasted images.
+        let uri: String
+        let thumbnail: NSImage?
+    }
     /// "New session": nothing selected yet; the session is created with the first message (like the web app).
     @Published private(set) var drafting = false
     @Published private(set) var context: ContextUsage?
@@ -608,11 +621,10 @@ final class OpenCodeClient: ObservableObject {
         request("DELETE", "api/session/\(f.sessionID)/form/\(f.id)")
     }
 
-    /// Sound cues ("ocSound" setting): finished, failed, needs you.
+    /// Sound cues ("ocSound" setting): finished, failed, needs you. Each one is picked in Settings.
     static func play(_ cue: String) {
         guard UserDefaults.standard.bool(forKey: "ocSound") else { return }
-        let name = cue == "done" ? "Glass" : cue == "failed" ? "Basso" : "Ping"
-        NSSound(named: NSSound.Name(name))?.play()
+        OCSound.play(OCSound.choice(for: cue))
     }
 
     func loadPermissions() {
@@ -635,6 +647,13 @@ final class OpenCodeClient: ObservableObject {
                 (($0["time"] as? [String: Any])?["created"] as? Double ?? 0) < (($1["time"] as? [String: Any])?["created"] as? Double ?? 0)
             }
             self.items = msgs.flatMap(Self.parseMessage)
+            var files: [String: [Attachment]] = [:]
+            for m in msgs where m["type"] as? String == "user" {
+                guard let id = m["id"] as? String else { continue }
+                let list = ((m["files"] as? [[String: Any]]) ?? []).compactMap(Attachment.init(server:))
+                if !list.isEmpty { files[id] = list }
+            }
+            self.sentFiles = files
             self.streaming = ""
         }
     }
@@ -644,7 +663,8 @@ final class OpenCodeClient: ObservableObject {
         switch m["type"] as? String {
         case "user":
             let t = (m["text"] as? String) ?? ""
-            return t.isEmpty ? [] : [.user(id: mid, text: t)]
+            let hasFiles = !((m["files"] as? [Any]) ?? []).isEmpty
+            return t.isEmpty && !hasFiles ? [] : [.user(id: mid, text: t)]
         case "assistant":
             var out: [Item] = []
             for (i, c) in ((m["content"] as? [[String: Any]]) ?? []).enumerated() {
@@ -709,13 +729,19 @@ final class OpenCodeClient: ObservableObject {
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        if text.hasPrefix("/") && !text.hasPrefix("//") { runSlash(text); return }
+        let files = attachments
+        guard !text.isEmpty || !files.isEmpty else { return }
+        if files.isEmpty, text.hasPrefix("/") && !text.hasPrefix("//") { runSlash(text); return }
         draft = ""
+        attachments = []
         let post: (String) -> Void = { [weak self] sid in
             guard let self else { return }
-            self.items.append(.user(id: "local-\(UUID().uuidString)", text: text))
-            self.request("POST", "api/session/\(sid)/prompt", body: ["text": text]) { j in
+            let localID = "local-\(UUID().uuidString)"
+            if !files.isEmpty { self.sentFiles[localID] = files }
+            self.items.append(.user(id: localID, text: text))
+            var body: [String: Any] = ["text": text]
+            if !files.isEmpty { body["files"] = files.map { ["uri": $0.uri, "name": $0.name] } }
+            self.request("POST", "api/session/\(sid)/prompt", body: body) { j in
                 if j == nil { self.items.append(.error(id: UUID().uuidString, text: "Could not send the message")) }
             }
         }
@@ -807,20 +833,47 @@ final class OpenCodeClient: ObservableObject {
         }
     }
 
-    /// Open the OpenCode web app already signed in: ask the server for a one-time pairing code
-    /// (what `opencode pair` prints; valid once, for 5 minutes) and open its connect link.
+    /// Open the OpenCode web app already signed in, on the session open in the island.
+    /// A one-time pairing code (what `opencode pair` prints) is traded for a token here, and the
+    /// web app takes it as `?auth_token=` on any route; its session route is
+    /// `/server/<base64url(server origin)>/session/<id>`.
     func openWeb() {
         guard let base else { return }
-        request("POST", "api/pair", body: [String: Any]()) { j in
+        let sid = currentID
+        request("POST", "api/pair", body: [String: Any]()) { [weak self] j in
             let d = j as? [String: Any]
             let code = (d?["code"] as? String) ?? ((d?["data"] as? [String: Any])?["code"] as? String)
-            guard let code, let enc = code.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            guard let self, let code, let enc = code.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
                 Log.write("opencode: pair failed, opening the web app without a link")
                 NSWorkspace.shared.open(base)
                 return
             }
-            NSWorkspace.shared.open(base.appendingPathComponent("auth/connect").appendingPathComponent(enc))
+            let connect = base.appendingPathComponent("auth/connect").appendingPathComponent(enc)
+            guard let sid else { NSWorkspace.shared.open(connect); return }
+            URLSession.shared.dataTask(with: connect) { data, _, _ in
+                let token = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["token"] as? String
+                DispatchQueue.main.async {
+                    guard let token, let url = Self.webSessionURL(base: base, session: sid, token: token) else {
+                        Log.write("opencode: pairing token missing, opening the web app home")
+                        NSWorkspace.shared.open(base)
+                        return
+                    }
+                    NSWorkspace.shared.open(url)
+                }
+            }.resume()
         }
+    }
+
+    static func webSessionURL(base: URL, session: String, token: String) -> URL? {
+        guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false), let scheme = c.scheme, let host = c.host
+        else { return nil }
+        let origin = "\(scheme)://\(host)" + (c.port.map { ":\($0)" } ?? "")
+        let key = Data(origin.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        c.path = "/server/\(key)/session/\(session)"
+        c.queryItems = [URLQueryItem(name: "auth_token", value: token)]
+        return c.url
     }
 
     /// Undo this user message and everything after it (also restores the files), like /undo in the TUI.
@@ -1142,6 +1195,190 @@ final class OpenCodeClient: ObservableObject {
             ActivityCenter.shared.openCodeChanged()
         default:
             break
+        }
+    }
+}
+
+// MARK: - Attachments
+
+extension OpenCodeClient {
+    /// The server takes up to 20 MB per attachment.
+    static let attachmentLimit = 20 * 1024 * 1024
+
+    func attach(fileURLs urls: [URL]) {
+        for u in urls where u.isFileURL {
+            let size = (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            guard size <= Self.attachmentLimit else {
+                Log.write("opencode: \(u.lastPathComponent) is over 20 MB, not attached"); continue
+            }
+            guard !attachments.contains(where: { $0.uri == u.absoluteString }) else { continue }
+            let thumb = NSImage(contentsOf: u).flatMap { $0.isValid ? $0 : nil }
+            attachments.append(.init(name: u.lastPathComponent, uri: u.absoluteString, thumbnail: thumb))
+        }
+    }
+
+    func attach(image: NSImage, name: String? = nil) {
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]), png.count <= Self.attachmentLimit else { return }
+        let n = name ?? "pasted-image-\(attachments.count + 1).png"
+        attachments.append(.init(name: n, uri: "data:image/png;base64," + png.base64EncodedString(), thumbnail: image))
+    }
+
+    func removeAttachment(_ a: Attachment) { attachments.removeAll { $0.id == a.id } }
+
+    /// Attach whatever the pasteboard holds as files or an image. false: plain text, let the field paste it.
+    func pasteAttachments(from pb: NSPasteboard = .general) -> Bool {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            attach(fileURLs: urls); return true
+        }
+        // Text wins when both are there (copying from a web page puts both).
+        if pb.string(forType: .string) != nil { return false }
+        if let img = NSImage(pasteboard: pb) { attach(image: img); return true }
+        return false
+    }
+
+    func chooseAttachments() {
+        let p = NSOpenPanel()
+        p.canChooseFiles = true
+        p.canChooseDirectories = false
+        p.allowsMultipleSelection = true
+        p.prompt = "Attach"
+        p.message = "Choose files or images to attach"
+        p.directoryURL = URL(fileURLWithPath: project)
+        NotificationCenter.default.post(name: .rynamicModal, object: true)
+        NSApp.activate(ignoringOtherApps: true)
+        let ok = p.runModal() == .OK
+        NotificationCenter.default.post(name: .rynamicModal, object: false)
+        if ok { attach(fileURLs: p.urls) }
+    }
+}
+
+extension OpenCodeClient.Attachment {
+    /// From a user message's `files` entry on the server: a file:, data: or media: URI and a name.
+    init?(server f: [String: Any]) {
+        guard let uri = (f["uri"] as? String) ?? (f["url"] as? String) else { return nil }
+        let name = (f["name"] as? String) ?? (f["filename"] as? String)
+            ?? URL(string: uri).map { $0.lastPathComponent } ?? "attachment"
+        self.init(name: name.isEmpty ? "attachment" : name, uri: uri, thumbnail: Self.image(uri))
+    }
+
+    /// The picture behind a file: or data: URI, if it is one.
+    static func image(_ uri: String) -> NSImage? {
+        if uri.hasPrefix("data:"), let comma = uri.firstIndex(of: ","), uri[..<comma].contains("image/"),
+           let d = Data(base64Encoded: String(uri[uri.index(after: comma)...])) {
+            return NSImage(data: d)
+        }
+        if let u = URL(string: uri), u.isFileURL, let img = NSImage(contentsOf: u), img.isValid { return img }
+        return nil
+    }
+
+    /// Open it in its default app (Preview for images); data: URIs go through a temporary file.
+    func open() {
+        if let u = URL(string: uri), u.isFileURL { NSWorkspace.shared.open(u); return }
+        guard let img = thumbnail, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return }
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent(name.hasSuffix(".png") ? name : name + ".png")
+        if (try? png.write(to: f)) != nil { NSWorkspace.shared.open(f) }
+    }
+}
+
+/// The sound for each OpenCode cue: a macOS system sound, the user's own audio file, or none.
+/// Stored per cue as a sound name, "file:<path>" or "none".
+enum OCSound {
+    static let cues: [(id: String, title: String, fallback: String)] = [
+        ("done", "Finished", "Glass"), ("failed", "Failed", "Basso"), ("attention", "Needs you", "Ping"),
+    ]
+    static let system = ["Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop",
+                         "Purr", "Sosumi", "Submarine", "Tink"]
+
+    static func key(_ cue: String) -> String { "ocSound." + (cue == "done" || cue == "failed" ? cue : "attention") }
+
+    static func choice(for cue: String) -> String {
+        let id = cue == "done" || cue == "failed" ? cue : "attention"
+        return UserDefaults.standard.string(forKey: key(id)) ?? cues.first { $0.id == id }!.fallback
+    }
+
+    private static var current: NSSound?
+
+    static func play(_ choice: String) {
+        current?.stop()
+        if choice == "none" { return }
+        if choice.hasPrefix("file:") {
+            current = NSSound(contentsOf: URL(fileURLWithPath: String(choice.dropFirst(5))), byReference: true)
+        } else {
+            current = NSSound(named: NSSound.Name(choice))
+        }
+        current?.play()
+    }
+
+    static func label(_ choice: String) -> String {
+        if choice == "none" { return "None" }
+        if choice.hasPrefix("file:") { return (String(choice.dropFirst(5)) as NSString).lastPathComponent }
+        return choice
+    }
+
+    /// Pick an audio file for a cue; returns the stored value, or nil if cancelled.
+    static func chooseFile() -> String? {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.audio]
+        p.prompt = "Use"
+        p.message = "Choose a sound"
+        NotificationCenter.default.post(name: .rynamicModal, object: true)
+        NSApp.activate(ignoringOtherApps: true)
+        let ok = p.runModal() == .OK
+        NotificationCenter.default.post(name: .rynamicModal, object: false)
+        guard ok, let u = p.url else { return nil }
+        return "file:" + u.path
+    }
+}
+
+/// One row per cue: a menu of sounds (system, your own file, none) and a play button.
+struct OCSoundPicker: View {
+    let cue: String
+    let title: String
+    var fg: Color = .primary
+    var compact = false
+    @AppStorage private var value: String
+
+    init(cue: String, title: String, fg: Color = .primary, compact: Bool = false) {
+        self.cue = cue; self.title = title; self.fg = fg; self.compact = compact
+        _value = AppStorage(wrappedValue: OCSound.choice(for: cue), OCSound.key(cue))
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).font(compact ? .system(size: 11.5) : .body).foregroundStyle(fg.opacity(compact ? 0.8 : 1))
+            Spacer()
+            Menu {
+                ForEach(OCSound.system, id: \.self) { s in
+                    Button { value = s; OCSound.play(s) } label: {
+                        if value == s { Label(s, systemImage: "checkmark") } else { Text(s) }
+                    }
+                }
+                Divider()
+                Button("Choose file…") { if let f = OCSound.chooseFile() { value = f; OCSound.play(f) } }
+                if value.hasPrefix("file:") {
+                    Button { } label: { Label(OCSound.label(value), systemImage: "checkmark") }.disabled(true)
+                }
+                Divider()
+                Button { value = "none" } label: {
+                    if value == "none" { Label("None", systemImage: "checkmark") } else { Text("None") }
+                }
+            } label: {
+                // Plain style so the label takes the island's text color (the system one is white in dark mode).
+                HStack(spacing: 5) {
+                    Text(OCSound.label(value)).font(.system(size: compact ? 11.5 : 12, weight: .medium)).lineLimit(1)
+                        .frame(maxWidth: 140)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.5)
+                }
+                .foregroundStyle(fg.opacity(0.85))
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            Button { OCSound.play(value) } label: {
+                Image(systemName: "play.fill").font(.system(size: compact ? 9 : 10)).foregroundStyle(fg.opacity(0.7))
+            }
+            .buttonStyle(.plain).help("Play").disabled(value == "none")
         }
     }
 }

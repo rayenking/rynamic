@@ -82,13 +82,16 @@ struct SystemControls: View {
     let fg: Color
     /// True while a slider is out: the island shows only this row.
     @Binding var active: Bool
+    /// The cursor is over the island: an open slider stays until it leaves.
+    var hovering = false
     private enum Which { case volume, brightness }
     @State private var open: Which? { didSet { active = open != nil } }
     @State private var volume: Double = 0
     @State private var muted = false
     @State private var brightness: Double?
     @State private var dragging = false
-    @State private var closeWork: DispatchWorkItem?
+    /// Last touch of a slider (click, drag, scroll).
+    @State private var lastTouch: Date?
     private let hud = HUDMonitor.shared
     private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -113,6 +116,13 @@ struct SystemControls: View {
         }
         .onAppear(perform: load)
         .onDisappear { open = nil }
+        .task(id: "\(lastTouch?.timeIntervalSince1970 ?? 0)-\(hovering)") {
+            // Close 1.5 s after the cursor leaves the island (or after the last touch, once it has left).
+            guard lastTouch != nil, !hovering else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, !dragging, !hovering, open != nil else { return }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { open = nil }
+        }
         .onReceive(refresh) { _ in if !dragging { load() } }
     }
 
@@ -163,24 +173,15 @@ struct SystemControls: View {
             .contentShape(Rectangle().inset(by: -8))
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in
-                    dragging = true; closeWork?.cancel()
+                    dragging = true
                     value.wrappedValue = min(max(0, g.location.x / w), 1)
                 }
                 .onEnded { _ in dragging = false; scheduleClose() })
         }
     }
 
-    /// Close the open slider 1.5 s after the last touch.
-    private func scheduleClose() {
-        closeWork?.cancel()
-        guard open != nil else { return }
-        let w = DispatchWorkItem {
-            guard !dragging else { return }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { open = nil }
-        }
-        closeWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: w)
-    }
+    /// Close the open slider 1.5 s after the last touch (restarts the .task above).
+    private func scheduleClose() { lastTouch = Date() }
 }
 
 /// Reports scroll-wheel movement over its area (scroll up = more).

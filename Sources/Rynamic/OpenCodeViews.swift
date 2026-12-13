@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// Accent for OpenCode UI: the custom island color when one is set, otherwise Rynamic indigo.
@@ -116,6 +117,7 @@ struct OCToolRow: View {
     let fg: Color
     var bordered = false
     @State private var open = false
+    @AppStorage("codeTheme") private var codeTheme = "rynamic"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -164,20 +166,10 @@ struct OCToolRow: View {
         }
     }
 
+    /// Same look as code blocks: the code theme's colors, syntax by file extension, soft row tints.
     private var diffView: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(diff.enumerated()), id: \.offset) { _, l in diffLine(l) }
-        }
-        .padding(.vertical, 4)
-        .background(fg.opacity(0.06))
-    }
-
-    private func diffLine(_ l: String) -> some View {
-        let tint: Color = l.hasPrefix("-") ? OCStyle.red.opacity(0.13) : l.hasPrefix("+") ? OCStyle.green.opacity(0.13) : .clear
-        return Text(l).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(fg.opacity(0.85))
-            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 9).padding(.vertical, 1.5)
-            .background(tint)
+        OCCodeBlock(code: diff.joined(separator: "\n"), lang: "diff", theme: CodeTheme.named(codeTheme), fg: fg,
+                    size: 10.5, syntax: (summary as NSString).pathExtension, numbered: false, embedded: true)
     }
 }
 
@@ -260,11 +252,18 @@ struct OCTranscript: View {
                     .help("Revert to here (undo this message and the file changes after it)")
                     .transition(.opacity)
                 }
-                Text(t).font(.system(size: big ? 13.5 : 12.5, weight: big ? .regular : .medium))
-                    .foregroundStyle(big ? Color.white : fg)
-                    .padding(.horizontal, big ? 14 : 11).padding(.vertical, big ? 9 : 7)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(big ? OCStyle.accent : fg.opacity(0.07)))
-                    .textSelection(.enabled)
+                VStack(alignment: .trailing, spacing: 5) {
+                    if let files = oc.sentFiles[id], !files.isEmpty {
+                        OCSentAttachments(files: files, fg: fg)
+                    }
+                    if !t.isEmpty {
+                        Text(t).font(.system(size: big ? 13.5 : 12.5, weight: big ? .regular : .medium))
+                            .foregroundStyle(big ? Color.white : fg)
+                            .padding(.horizontal, big ? 14 : 11).padding(.vertical, big ? 9 : 7)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(big ? OCStyle.accent : fg.opacity(0.07)))
+                            .textSelection(.enabled)
+                    }
+                }
             }
             .contentShape(Rectangle())
             .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovered = inside ? id : (hovered == id ? nil : hovered) } }
@@ -290,9 +289,14 @@ struct OCComposer: View {
     @ObservedObject private var oc = OpenCodeClient.shared
     @FocusState private var focused: Bool
 
+    @State private var pasteMonitor: Any?
+    @State private var dropping = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: big ? 10 : 0) {
+            if !oc.attachments.isEmpty { attachmentChips.padding(.top, big ? 0 : 5).padding(.bottom, big ? 0 : 3) }
             HStack(alignment: big ? .bottom : .center, spacing: 8) {
+                if !big { attachButton }
                 TextField("", text: $oc.draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: big ? 14 : 12.5))
@@ -333,6 +337,9 @@ struct OCComposer: View {
                             .overlay(RoundedRectangle(cornerRadius: 8).stroke(fg.opacity(0.14)))
                     }
                     .buttonStyle(.plain).help("New session")
+                    attachButton
+                        .frame(width: 28, height: 28)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(fg.opacity(0.14)))
                     Spacer()
                     agentButton
                     modelMenu
@@ -343,11 +350,90 @@ struct OCComposer: View {
         .padding(.leading, big ? 14 : 13).padding(.trailing, big ? 10 : 5)
         .padding(.vertical, big ? 12 : 5)
         .overlay(RoundedRectangle(cornerRadius: big ? 18 : 15, style: .continuous)
-            .stroke(fg.opacity(focused ? 0.3 : 0.17), lineWidth: 1.2))
+            .stroke(dropping ? (IslandColors.accent ?? fg) : fg.opacity(focused ? 0.3 : 0.17),
+                    lineWidth: dropping ? 2 : 1.2))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
-        .onChange(of: focused) { _, f in oc.composerFocused = f }
-        .onDisappear { oc.composerFocused = false }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in drop(providers) }
+        .onChange(of: focused) { _, f in
+            oc.composerFocused = f
+            f ? installPasteMonitor() : removePasteMonitor()
+        }
+        .onDisappear { oc.composerFocused = false; removePasteMonitor() }
+    }
+
+    private var attachButton: some View {
+        Button { oc.chooseAttachments() } label: {
+            Image(systemName: "paperclip").font(.system(size: big ? 12 : 11.5, weight: .semibold))
+                .foregroundStyle(fg.opacity(0.7))
+                .frame(width: big ? 28 : 20, height: big ? 28 : 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Attach files or images (or drop them here, or paste an image)")
+    }
+
+    private var attachmentChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(oc.attachments) { a in
+                    OCAttachmentPreviewButton(attachment: a, fg: fg) {
+                    HStack(spacing: 5) {
+                        if let t = a.thumbnail {
+                            Image(nsImage: t).resizable().aspectRatio(contentMode: .fill)
+                                .frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 4))
+                        } else {
+                            Image(systemName: "doc").font(.system(size: 11)).foregroundStyle(fg.opacity(0.7))
+                                .frame(width: 22, height: 22)
+                        }
+                        Text(a.name).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: 140, alignment: .leading)
+                        Button { oc.removeAttachment(a) } label: {
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(fg.opacity(0.6))
+                                .frame(width: 14, height: 14).background(Circle().fill(fg.opacity(0.1)))
+                        }
+                        .buttonStyle(.plain).help("Remove")
+                    }
+                    .foregroundStyle(fg)
+                    .padding(.leading, 3).padding(.trailing, 5).padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(fg.opacity(0.08)))
+                    }
+                }
+            }
+        }
+    }
+
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                _ = p.loadObject(ofClass: URL.self) { u, _ in
+                    if let u { DispatchQueue.main.async { oc.attach(fileURLs: [u]) } }
+                }
+            } else if p.canLoadObject(ofClass: NSImage.self) {
+                handled = true
+                _ = p.loadObject(ofClass: NSImage.self) { img, _ in
+                    if let img = img as? NSImage { DispatchQueue.main.async { oc.attach(image: img) } }
+                }
+            }
+        }
+        return handled
+    }
+
+    /// ⌘V with an image or files on the pasteboard attaches them; plain text pastes as usual.
+    private func installPasteMonitor() {
+        guard pasteMonitor == nil else { return }
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            guard e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  e.charactersIgnoringModifiers?.lowercased() == "v", focused else { return e }
+            return oc.pasteAttachments() ? nil : e
+        }
+    }
+
+    private func removePasteMonitor() {
+        if let m = pasteMonitor { NSEvent.removeMonitor(m) }
+        pasteMonitor = nil
     }
 
     @State private var pickerOpen = false
@@ -402,12 +488,13 @@ struct OCComposer: View {
     }
 
     private var sendButton: some View {
-        Button { oc.currentBusy && oc.draft.isEmpty ? oc.interrupt() : oc.send() } label: {
-            Image(systemName: oc.currentBusy && oc.draft.isEmpty ? "stop.fill" : "arrow.up")
+        Button { oc.currentBusy && oc.draft.isEmpty && oc.attachments.isEmpty ? oc.interrupt() : oc.send() } label: {
+            Image(systemName: oc.currentBusy && oc.draft.isEmpty && oc.attachments.isEmpty ? "stop.fill" : "arrow.up")
                 .font(.system(size: big ? 13 : 13, weight: .semibold))
-                .foregroundStyle(big ? Color.white : IslandColors.foreground(for: fg))
+                .foregroundStyle(big ? Color.white : IslandColors.accent != nil ? IslandColors.santoryuBase : IslandColors.foreground(for: fg))
                 .frame(width: big ? 32 : 30, height: big ? 32 : 30)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(big ? OCStyle.accent : fg))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(big ? OCStyle.accent : IslandColors.accent ?? fg))
         }
         .buttonStyle(.plain)
         .help(oc.currentBusy && oc.draft.isEmpty ? "Stop" : "Send")
@@ -446,8 +533,9 @@ struct OCSearchList: View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(fg.opacity(0.5))
-                TextField(placeholder, text: $query)
+                TextField("", text: $query)
                     .textFieldStyle(.plain).font(.system(size: 12.5))
+                    .islandPlaceholder(placeholder, show: query.isEmpty, fg: fg, size: 12.5)
                     .focused($focused)
                     .onSubmit { if let r = matches.first { pick(r.id); close() } }
                     .onExitCommand { close() }
@@ -605,14 +693,7 @@ struct OCContextView: View {
                     Text(c.limit > 0 ? "of \(OCContextRing.k(c.limit)) tokens · \(Int(c.fraction * 100))%" : "tokens")
                         .font(.system(size: 12)).foregroundStyle(fg.opacity(0.6))
                 }
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(fg.opacity(0.1))
-                        Capsule().fill(c.fraction > 0.85 ? OCStyle.orange : fg.opacity(0.85))
-                            .frame(width: max(4, g.size.width * c.fraction))
-                    }
-                }
-                .frame(height: 6)
+                OCContextBar(usage: c, fg: fg)
                 HStack(spacing: 14) {
                     stat("Compactions", "\(c.compactions)")
                     stat("Cache read", OCContextRing.k(c.cacheRead))
@@ -621,18 +702,29 @@ struct OCContextView: View {
                 Text("WHAT'S IN THE SESSION").font(.system(size: 9.5, weight: .bold)).tracking(0.6).foregroundStyle(fg.opacity(0.45))
                 ScrollView {
                     VStack(spacing: 4) {
-                        let top = max(1, c.buckets.first?.tokens ?? 1)
-                        ForEach(c.buckets) { b in
+                        let colors = OCContextBar.colors(c, fg: fg)
+                        ForEach(Array(c.buckets.enumerated()), id: \.element.id) { i, b in
                             HStack(spacing: 8) {
-                                Text(Self.label(b.id)).font(.system(size: 11.5)).frame(width: 110, alignment: .leading)
-                                GeometryReader { g in
-                                    Capsule().fill(fg.opacity(0.35))
-                                        .frame(width: max(3, g.size.width * Double(b.tokens) / Double(top)))
-                                        .frame(maxHeight: .infinity, alignment: .center)
-                                }
-                                .frame(height: 5)
+                                RoundedRectangle(cornerRadius: 2.5).fill(colors[i]).frame(width: 10, height: 10)
+                                Text(Self.label(b.id)).font(.system(size: 11.5)).lineLimit(1)
+                                Spacer(minLength: 6)
                                 Text(OCContextRing.k(b.tokens)).font(.system(size: 11)).monospacedDigit()
-                                    .foregroundStyle(fg.opacity(0.6)).frame(width: 48, alignment: .trailing)
+                                    .foregroundStyle(fg.opacity(0.6))
+                                Text(c.limit > 0 ? String(format: "%.1f%%", Double(b.tokens) / Double(c.limit) * 100) : "")
+                                    .font(.system(size: 11)).monospacedDigit().frame(width: 44, alignment: .trailing)
+                            }
+                        }
+                        if c.limit > 0 {
+                            let free = max(0, c.limit - c.used)
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: 2.5).fill(fg.opacity(0.12)).frame(width: 10, height: 10)
+                                Text("Free space").font(.system(size: 11.5)).foregroundStyle(fg.opacity(0.6))
+                                Spacer(minLength: 6)
+                                Text(OCContextRing.k(free)).font(.system(size: 11)).monospacedDigit()
+                                    .foregroundStyle(fg.opacity(0.6))
+                                Text(String(format: "%.1f%%", Double(free) / Double(c.limit) * 100))
+                                    .font(.system(size: 11)).monospacedDigit().foregroundStyle(fg.opacity(0.6))
+                                    .frame(width: 44, alignment: .trailing)
                             }
                         }
                     }
@@ -753,7 +845,9 @@ struct OCSlashPalette: View {
         let list = oc.slashMatches ?? []
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 1) {
+                // Rows are identified by command name (not position), so the list never shows
+                // stale rows after the query changes.
+                VStack(spacing: 1) {
                     if list.isEmpty {
                         Text("No command matches").font(.system(size: 12)).foregroundStyle(fg.opacity(0.5)).padding(10)
                     }
@@ -773,12 +867,17 @@ struct OCSlashPalette: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .id(i)
                     }
                 }
             }
-            .onChange(of: oc.slashIndex) { _, i in proxy.scrollTo(i) }
-            .onAppear { DispatchQueue.main.async { proxy.scrollTo(0, anchor: .top) } }
+            .onChange(of: oc.slashIndex) { _, i in
+                let l = oc.slashMatches ?? []
+                if l.indices.contains(i) { proxy.scrollTo(l[i].id) }
+            }
+            .onChange(of: oc.draft) { _, _ in
+                if let first = oc.slashMatches?.first { proxy.scrollTo(first.id, anchor: .top) }
+            }
+            .onAppear { DispatchQueue.main.async { if let first = list.first { proxy.scrollTo(first.id, anchor: .top) } } }
         }
         .id("slash-palette")
     }
@@ -929,7 +1028,7 @@ struct CodeTabView: View {
             }
             .buttonStyle(.plain).help("Context usage")
             iconButton("plus", help: "New session") { oc.startDraft() }
-            iconButton("safari", help: "Open OpenCode web") { oc.openWeb() }
+            iconButton("safari", help: "Open this session in OpenCode web") { oc.openWeb() }
         }
     }
 
@@ -1005,29 +1104,49 @@ struct OCSessionPill: View {
     let fg: Color
     let bg: Color
     @ObservedObject private var oc = OpenCodeClient.shared
+    @ObservedObject private var avatar = AgentAvatar.shared
 
     var body: some View {
         let busy = oc.currentBusy
+        // Santoryu: a dark green panel with ivory text and a moss status dot.
+        let accent = IslandColors.accent
+        let ink = accent != nil ? fg : bg
         HStack(spacing: 9) {
-            OpenCodeMark(color: bg).frame(width: 13, height: 16)
+            if let accent {
+                if let img = avatar.image {
+                    // The user's own picture, from Settings; never bundled with the app.
+                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: 24, height: 24).clipShape(Circle())
+                        .overlay(Circle().stroke(busy ? accent : fg.opacity(0.2), lineWidth: 1.5))
+                        .padding(.leading, -5)
+                } else {
+                    SantoryuEmblem()
+                        .frame(width: 24, height: 24)
+                        .overlay(Circle().stroke(busy ? accent : fg.opacity(0.2), lineWidth: 1.5))
+                        .padding(.leading, -5)
+                }
+            } else {
+                OpenCodeMark(color: bg).frame(width: 13, height: 16)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text("OpenCode · \(oc.currentAgentName)").font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                Text(status).font(.system(size: 10)).foregroundStyle(bg.opacity(0.6)).lineLimit(1)
+                Text(status).font(.system(size: 10)).foregroundStyle(ink.opacity(0.6)).lineLimit(1)
             }
             .frame(maxWidth: 190, alignment: .leading)
             if busy {
-                Rectangle().fill(bg.opacity(0.2)).frame(width: 1, height: 18)
+                Rectangle().fill(ink.opacity(0.2)).frame(width: 1, height: 18)
                 Button { oc.interrupt() } label: {
                     Image(systemName: "stop.fill").font(.system(size: 8))
                         .frame(width: 20, height: 20)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(bg.opacity(0.45), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(ink.opacity(0.45), lineWidth: 1))
                 }
                 .buttonStyle(.plain).help("Stop")
             }
         }
-        .foregroundStyle(bg)
+        .foregroundStyle(ink)
         .padding(.leading, 12).padding(.trailing, busy ? 7 : 14).frame(height: 32)
-        .background(Capsule().fill(fg))
+        .background(Capsule().fill(accent != nil ? IslandColors.santoryuPanel : fg))
+        .overlay(Capsule().stroke(fg.opacity(accent != nil ? 0.12 : 0), lineWidth: 1))
         .fixedSize()
         .animation(.easeOut(duration: 0.15), value: busy)
     }
@@ -1043,6 +1162,18 @@ struct OCSessionPill: View {
 
 /// The OpenCode mark: a tall square frame with the lower half of its window filled in.
 /// The agent, drawn as a small character: a rounded head with two eyes and an antenna.
+extension View {
+    /// Placeholder drawn in the island's own color: the system one is too faint on the island.
+    func islandPlaceholder(_ text: String, show: Bool, fg: Color, size: CGFloat) -> some View {
+        background(alignment: .leading) {
+            if show {
+                Text(text).font(.system(size: size)).foregroundStyle(fg.opacity(0.42))
+                    .lineLimit(1).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 struct AgentGlyph: View {
     var color: Color
 
@@ -1083,6 +1214,237 @@ struct OpenCodeMark: View {
                 Path { p in p.addRect(r(0, 0, 100, 124)); p.addRect(r(26, 26, 48, 74)) }
                     .fill(color, style: FillStyle(eoFill: true))
                 Path { p in p.addRect(r(26, 52, 48, 48)) }.fill(color.opacity(0.4))
+            }
+        }
+    }
+}
+
+/// A picture the user picks to stand for the agent in the Santoryu pill.
+/// Kept in Application Support, never in the app bundle or the repo.
+final class AgentAvatar: ObservableObject {
+    static let shared = AgentAvatar()
+    @Published private(set) var image: NSImage?
+
+    private var url: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Rynamic", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("agent-avatar.png")
+    }
+
+    private init() { image = NSImage(contentsOf: url) }
+
+    func choose() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.image]
+        p.prompt = "Use"
+        p.message = "Choose a picture for the agent"
+        NotificationCenter.default.post(name: .rynamicModal, object: true)
+        NSApp.activate(ignoringOtherApps: true)
+        let ok = p.runModal() == .OK
+        NotificationCenter.default.post(name: .rynamicModal, object: false)
+        guard ok, let src = p.url, let img = NSImage(contentsOf: src) else { return }
+        // Store a small square copy: the pill draws it at 24 pt.
+        let side: CGFloat = 128
+        let out = NSImage(size: NSSize(width: side, height: side))
+        out.lockFocus()
+        let s = img.size, scale = max(side / s.width, side / s.height)
+        let w = s.width * scale, h = s.height * scale
+        img.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+        out.unlockFocus()
+        if let tiff = out.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: url)
+            image = out
+        }
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: url)
+        image = nil
+    }
+}
+
+/// Santoryu's default agent avatar: three crossed swords on an ink-green disc.
+/// Grips are moss, ivory and burgundy; guards are gold.
+struct SantoryuEmblem: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, c = CGPoint(x: w / 2, y: size.height / 2)
+            ctx.fill(Path(ellipseIn: CGRect(origin: .zero, size: size)), with: .color(Color(hex: "#1B2920")))
+            let grips: [(Double, Color)] = [(-50, Color(hex: "#5F7955")), (50, Color(hex: "#EEE3C6")), (0, Color(hex: "#70383E"))]
+            let blade = Color(hex: "#E7E2CE"), gold = Color(hex: "#C7A45B")
+            for (deg, grip) in grips {
+                var g = ctx
+                g.translateBy(x: c.x, y: c.y)
+                g.rotate(by: .degrees(deg))
+                let len = w * 0.78, bw = max(1, w * 0.07)
+                // Blade runs up from the guard; grip runs down.
+                g.fill(Path(roundedRect: CGRect(x: -bw / 2, y: -len / 2, width: bw, height: len * 0.6),
+                            cornerRadius: bw / 2), with: .color(blade))
+                g.fill(Path(roundedRect: CGRect(x: -w * 0.11, y: len * 0.1 - bw * 0.6, width: w * 0.22, height: bw * 1.2),
+                            cornerRadius: bw / 2), with: .color(gold))
+                g.fill(Path(roundedRect: CGRect(x: -bw * 0.75, y: len * 0.1 + bw * 0.6, width: bw * 1.5, height: len * 0.32),
+                            cornerRadius: bw / 2), with: .color(grip))
+            }
+        }
+        .clipShape(Circle())
+    }
+}
+
+/// Context usage as one bar of colored segments, one per bucket, on the free-space track.
+/// Santoryu draws it as a katana: wrapped grip, gold guard, and the segments along the blade.
+struct OCContextBar: View {
+    let usage: OpenCodeClient.ContextUsage
+    let fg: Color
+
+    static func colors(_ u: OpenCodeClient.ContextUsage, fg: Color) -> [Color] {
+        let hexes = IslandColors.accent != nil
+            ? ["#80B96A", "#C7A45B", "#A8505A", "#97C7E0", "#BBA1D8", "#E5AD91", "#99A99A", "#5F7955"]
+            : ["#4A8FE7", "#E07B3C", "#3FA58B", "#9B87F5", "#E5C14C", "#E06C9F", "#8E8E93", "#5AC8D8"]
+        return u.buckets.indices.map { Color(hex: hexes[$0 % hexes.count]) }
+    }
+
+    /// Each bucket's share of the window (or of what is used, when the limit is unknown).
+    private var shares: [Double] {
+        let whole = Double(usage.limit > 0 ? usage.limit : max(1, usage.buckets.reduce(0) { $0 + $1.tokens }))
+        let raw = usage.buckets.map { Double($0.tokens) / whole }
+        let sum = raw.reduce(0, +)
+        return sum > 1 ? raw.map { $0 / sum } : raw
+    }
+
+    var body: some View {
+        if IslandColors.accent != nil { katana } else { plain }
+    }
+
+    private func segments(width: CGFloat, gap: CGFloat) -> some View {
+        let colors = Self.colors(usage, fg: fg)
+        return HStack(spacing: gap) {
+            ForEach(Array(shares.enumerated()), id: \.offset) { i, s in
+                colors[i].frame(width: max(2, width * s - gap))
+            }
+        }
+    }
+
+    private var plain: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(fg.opacity(0.1))
+                segments(width: g.size.width, gap: 1.5).clipShape(Capsule())
+            }
+        }
+        .frame(height: 6)
+    }
+
+    private var katana: some View {
+        let gold = Color(hex: "#C7A45B")
+        return HStack(spacing: 0) {
+            // Grip: dark wrap with ivory diamonds, then a gold collar.
+            ZStack {
+                RoundedRectangle(cornerRadius: 2.5).fill(Color(hex: "#2B3A2E"))
+                HStack(spacing: 3) {
+                    ForEach(0..<5, id: \.self) { _ in
+                        Rectangle().fill(Color(hex: "#E8DFBD")).frame(width: 3.5, height: 3.5).rotationEffect(.degrees(45))
+                    }
+                }
+            }
+            .frame(width: 40, height: 9)
+            .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(gold).frame(width: 3, height: 10) }
+            // Guard (tsuba)
+            RoundedRectangle(cornerRadius: 2).fill(gold).frame(width: 4, height: 17).padding(.horizontal, 1.5)
+            RoundedRectangle(cornerRadius: 1).fill(gold.opacity(0.8)).frame(width: 4, height: 8)
+            // Blade: the steel is free space, the colored segments are what's in context.
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    KatanaBlade().fill(Color(hex: "#E7E2CE").opacity(0.22))
+                    segments(width: g.size.width, gap: 1).clipShape(KatanaBlade())
+                    KatanaBlade().stroke(Color(hex: "#E7E2CE").opacity(0.45), lineWidth: 0.75)
+                }
+            }
+            .frame(height: 7)
+        }
+        .frame(height: 17)
+    }
+}
+
+/// A slightly curved blade with an angled tip, pointing right.
+struct KatanaBlade: Shape {
+    func path(in r: CGRect) -> Path {
+        let tip = min(r.height * 2.2, r.width * 0.2), sag = r.height * 0.35
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - tip, y: r.minY - sag * 0.4),
+                       control: CGPoint(x: r.midX, y: r.minY + sag * 0.2))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + r.height * 0.15))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - tip * 1.4, y: r.maxY),
+                       control: CGPoint(x: r.maxX - tip * 0.4, y: r.maxY * 0.9))
+        p.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY), control: CGPoint(x: r.midX, y: r.maxY + sag * 0.2))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Wraps an attachment's chip: click to see it large; the preview can open it in its app.
+struct OCAttachmentPreviewButton<Label: View>: View {
+    let attachment: OpenCodeClient.Attachment
+    let fg: Color
+    @ViewBuilder var label: () -> Label
+    @State private var open = false
+
+    var body: some View {
+        label()
+            .contentShape(Rectangle())
+            .onTapGesture { open = true }
+            .help("Click to preview")
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let img = attachment.thumbnail {
+                        Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 460, maxHeight: 340)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc").font(.system(size: 22))
+                            Text(URL(string: attachment.uri)?.path ?? attachment.uri)
+                                .font(.system(size: 11, design: .monospaced)).lineLimit(3).textSelection(.enabled)
+                        }
+                        .frame(maxWidth: 360, alignment: .leading)
+                    }
+                    HStack {
+                        Text(attachment.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 12)
+                        Button("Open") { attachment.open(); open = false }
+                    }
+                }
+                .padding(12)
+            }
+    }
+}
+
+/// Attachments on a sent message: thumbnails for images, chips for other files. Click to preview.
+struct OCSentAttachments: View {
+    let files: [OpenCodeClient.Attachment]
+    let fg: Color
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(files) { a in
+                OCAttachmentPreviewButton(attachment: a, fg: fg) {
+                    if let t = a.thumbnail {
+                        Image(nsImage: t).resizable().aspectRatio(contentMode: .fill)
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(fg.opacity(0.15)))
+                    } else {
+                        HStack(spacing: 5) {
+                            Image(systemName: "doc").font(.system(size: 11))
+                            Text(a.name).font(.system(size: 11)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 160)
+                        }
+                        .foregroundStyle(fg.opacity(0.85))
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(fg.opacity(0.08)))
+                    }
+                }
             }
         }
     }

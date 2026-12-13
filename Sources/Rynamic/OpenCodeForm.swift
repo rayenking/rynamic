@@ -73,7 +73,7 @@ struct OCFormCard: View {
                     }
                 }
                 if f.options.isEmpty || f.custom {
-                    TextField(f.options.isEmpty ? "Type your answer…" : "Other…", text: Binding(
+                    TextField("", text: Binding(
                         get: { text[f.key] ?? "" },
                         set: { v in
                             text[f.key] = v
@@ -81,6 +81,8 @@ struct OCFormCard: View {
                             if f.type == "string", !v.isEmpty { picked[f.key] = [] }
                         }))
                     .textFieldStyle(.plain).font(.system(size: 12))
+                    .islandPlaceholder(f.options.isEmpty ? "Type your answer…" : "Other…",
+                                       show: (text[f.key] ?? "").isEmpty, fg: fg, size: 12)
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(RoundedRectangle(cornerRadius: 8).fill(fg.opacity(0.08)))
                     .onSubmit { if canSubmit { oc.answer(form, answer) } }

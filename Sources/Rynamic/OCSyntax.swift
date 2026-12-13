@@ -17,6 +17,11 @@ struct CodeTheme: Identifiable, Equatable {
     static let all: [CodeTheme] = [
         .init(id: "rynamic", name: "Rynamic", background: nil, text: nil,
               keyword: 0xFF7AB6, string: 0x8CF0A8, comment: 0x000000, number: 0xFFC56B, type: 0x7FD8FF, function: 0xC6A8FF),
+        // Santoryu: lilac types and keywords, sky-blue names, terracotta strings and numbers.
+        .init(id: "santoryu", name: "Santoryu", background: 0x1A241D, text: 0xF2F0E8,
+              keyword: 0xBBA1D8, string: 0xE5AD91, comment: 0x99A99A, number: 0xE5AD91, type: 0xBBA1D8, function: 0x97C7E0),
+        .init(id: "santoryu-light", name: "Santoryu Light", background: 0xF0F2E9, text: 0x202D23,
+              keyword: 0x714796, string: 0x965024, comment: 0x5D6D59, number: 0x965024, type: 0x714796, function: 0x285F8A),
         .init(id: "monokai", name: "Monokai", background: 0x272822, text: 0xF8F8F2,
               keyword: 0xF92672, string: 0xE6DB74, comment: 0x75715E, number: 0xAE81FF, type: 0x66D9EF, function: 0xA6E22E),
         .init(id: "dracula", name: "Dracula", background: 0x282A36, text: 0xF8F8F2,
@@ -39,6 +44,30 @@ struct CodeTheme: Identifiable, Equatable {
 
     static func color(_ hex: UInt32) -> Color {
         Color(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
+    }
+
+    /// Row tints for added / removed diff lines: the theme's own when it has them.
+    var additionTint: Color? {
+        switch id {
+        case "santoryu": return Self.color(0x30482C)
+        case "santoryu-light": return Self.color(0xDCEBCF)
+        default: return nil
+        }
+    }
+
+    var removalTint: Color? {
+        switch id {
+        case "santoryu": return Self.color(0x4A2C2F)
+        case "santoryu-light": return Self.color(0xF1DCD8)
+        default: return nil
+        }
+    }
+
+    /// Light background: decides how strong diff tints are.
+    var isLight: Bool {
+        guard let b = background else { return false }
+        let r = Double((b >> 16) & 255), g = Double((b >> 8) & 255), bl = Double(b & 255)
+        return (0.2126 * r + 0.7152 * g + 0.0722 * bl) / 255 > 0.6
     }
 
     func textColor(_ fg: Color) -> Color { text.map(Self.color) ?? fg.opacity(0.9) }
