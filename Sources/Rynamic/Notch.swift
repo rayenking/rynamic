@@ -393,8 +393,10 @@ struct NotchView: View {
         return thinkingPresence.sessions.contains(sid)
     }
 
-    private var width: CGFloat {
-        switch model.mode {
+    private var width: CGFloat { width(for: model.mode) }
+
+    private func width(for mode: IslandMode) -> CGFloat {
+        switch mode {
         case .idle:
             guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width + hoverGrowth * 2 }
             let want: CGFloat = activity.incomingCall != nil ? (model.hoverIdle ? 260 : 200) : activity.hud != nil ? 240 : activity.flash != nil ? flashPillWidth
@@ -409,8 +411,16 @@ struct NotchView: View {
             if model.tab == .code { return CGFloat(codeWidth) }
             let hasCard = activity.timerActive || activity.recordingStart != nil
             return model.tab == .notifs && model.history.isEmpty && !hasCard
-                ? NotchMetrics.emptyHistoryWidth : NotchMetrics.detailWidth
+                ? max(NotchMetrics.emptyHistoryWidth, tabBarWidth) : NotchMetrics.detailWidth
         }
+    }
+
+    /// Narrowest island that fits the tab bar: the tabs, a gap, and the two capture buttons.
+    private var tabBarWidth: CGFloat {
+        let tabs = [showHomeTab, showNotifsTab, showShelfTab, showCalendarTab, showMirrorTab, showCodeTab, showMenuTab, true]
+            .filter { $0 }.count
+        let icons = CGFloat(tabs + 2)
+        return icons * tabIconSize * 2.4 + (icons - 1) * 6 + 16 + 28
     }
 
     /// Short status flashes (Caps Lock, Focus, AirPods…) hug their text instead of a fixed width.
@@ -489,8 +499,13 @@ struct NotchView: View {
 
     /// New content appears a little after the island starts growing; old content fades quickly.
     static let contentTransition: AnyTransition = .asymmetric(
-        insertion: .opacity.combined(with: .offset(y: -6)).animation(.easeOut(duration: 0.22).delay(0.08)),
-        removal: .opacity.animation(.easeIn(duration: 0.08)))
+        insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)).combined(with: .offset(y: -6))
+            .animation(.easeOut(duration: 0.24).delay(0.06)),
+        removal: .opacity.animation(.easeIn(duration: 0.1)))
+    /// Tab pages: the old page is gone before the new one fades in, so they never overlap.
+    static let tabTransition: AnyTransition = .asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.08)),
+        removal: .opacity.animation(.easeIn(duration: 0.07)))
     static let morph: Animation = .spring(response: 0.42, dampingFraction: 0.8)
 
     private var island: some View {
@@ -501,9 +516,9 @@ struct NotchView: View {
             ZStack(alignment: .top) {
                 switch model.mode {
                 case .idle: idleContent.transition(Self.contentTransition)
-                case .compact: if let n = model.current { compact(n).transition(Self.contentTransition) }
-                case .detail: if let n = model.current { detail(n).transition(Self.contentTransition) }
-                case .history: history.transition(Self.contentTransition)
+                case .compact: if let n = model.current { compact(n).frame(width: width(for: .compact)).transition(Self.contentTransition) }
+                case .detail: if let n = model.current { detail(n).frame(width: width(for: .detail)).transition(Self.contentTransition) }
+                case .history: history.frame(width: width(for: .history)).transition(Self.contentTransition)
                 }
             }
         }
@@ -574,7 +589,24 @@ struct NotchView: View {
                     Text(n.title.isEmpty ? n.appName : n.title)
                         .font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Spacer()
-                    Text(n.appName).font(.system(size: 11)).foregroundStyle(fg.opacity(0.5)).lineLimit(1)
+                    // Hovered: a close button in place of the app name.
+                    if model.hoverIdle {
+                        Button { withAnimation(Self.morph) { model.close() } } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(fg.opacity(0.7))
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(fg.opacity(0.1)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, -4)   // don't make the row taller
+                        .help("Close")
+                        .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                    } else {
+                        Text(n.appName).font(.system(size: 11)).foregroundStyle(fg.opacity(0.5)).lineLimit(1)
+                            .transition(.opacity)
+                    }
                 }
                 if !n.subtitle.isEmpty {
                     Text(n.subtitle).font(.system(size: 12, weight: .medium)).lineLimit(1)
@@ -698,26 +730,40 @@ struct NotchView: View {
                     }
                     .buttonStyle(.plain).foregroundStyle(fg.opacity(0.7))
                 }
+                // Quick capture, pinned to the right.
+                quickIcon("camera.viewfinder", help: "Capture area") { IslandActions.screenshot(interactive: true) }
+                if activity.recordingStart == nil {
+                    quickIcon("record.circle", help: "Record screen") { ActivityCenter.shared.startRecording() }
+                } else {
+                    quickIcon("stop.circle.fill", tint: .red, help: "Stop recording", collapse: false) {
+                        ActivityCenter.shared.stopRecording()
+                    }
+                }
             }
+            ZStack(alignment: .top) {
             switch model.tab {
             case .home:
-                HomeView(fg: fg).transition(.opacity)
+                HomeView(fg: fg).transition(NotchView.tabTransition)
             case .shelf:
-                ShelfView(fg: fg).transition(.opacity)
+                ShelfView(fg: fg).transition(NotchView.tabTransition)
             case .calendar:
-                CalendarCard(fg: fg).padding(.vertical, 4).transition(.opacity)
+                CalendarCard(fg: fg).padding(.vertical, 4).transition(NotchView.tabTransition)
             case .mirror:
-                MirrorView(fg: fg).transition(.opacity)
+                MirrorView(fg: fg).transition(NotchView.tabTransition)
             case .notifs:
-                ForEach(historyStacks.prefix(5), id: \.key) { st in stackView(st) }
+                VStack(spacing: 8) {
+                    ForEach(historyStacks.prefix(5), id: \.key) { st in stackView(st) }
+                }
+                .transition(NotchView.tabTransition)
             case .code:
-                CodeTabView(fg: fg, bg: bg, contextBeside: contextBeside).transition(.opacity)
+                CodeTabView(fg: fg, bg: bg, contextBeside: contextBeside).transition(NotchView.tabTransition)
             case .menu:
                 IslandMenuView(fg: fg, collapse: { model.collapse() })
-                    .transition(.opacity)
+                    .transition(NotchView.tabTransition)
             case .settings:
                 IslandSettingsView(fg: fg, bg: bg, openFull: { model.openSettings() })
-                    .transition(.opacity)
+                    .transition(NotchView.tabTransition)
+            }
             }
             }
         }
@@ -836,6 +882,24 @@ struct NotchView: View {
                 .frame(width: tabIconSize * 2.4, height: tabIconSize * 2.25)
                 .background(RoundedRectangle(cornerRadius: tabIconSize * 0.7, style: .continuous)
                     .fill(selected ? (accent ?? fg.opacity(0.1)) : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    /// A one-tap action in the tab bar. Collapses the island first so it stays out of the capture.
+    private func quickIcon(_ symbol: String, tint: Color? = nil, help: String, collapse: Bool = true,
+                           action: @escaping () -> Void) -> some View {
+        Button {
+            guard collapse else { action(); return }
+            model.collapse()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { action() }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: tabIconSize, weight: .medium))
+                .foregroundStyle(tint ?? fg.opacity(0.7))
+                .frame(width: tabIconSize * 2.4, height: tabIconSize * 2.25)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
