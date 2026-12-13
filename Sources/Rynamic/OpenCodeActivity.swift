@@ -13,7 +13,7 @@ enum OCActivity {
         case "edit", "write", "patch", "multiedit": return .editing
         case "shell", "bash": return .running
         case "webfetch", "websearch", "fetch": return .web
-        case "task", "agent": return .agent
+        case "task", "agent", "subagent": return .agent
         default: return .other
         }
     }
@@ -34,7 +34,7 @@ enum OCActivity {
         case "shell", "bash": return "Running" + rest
         case "webfetch", "fetch": return "Opening" + rest
         case "websearch": return "Searching the web" + rest
-        case "task", "agent": return "Delegating" + rest
+        case "task", "agent", "subagent": return "Delegating" + rest
         case "todowrite", "todo": return "Planning"
         default: return label.prefix(1).uppercased() + label.dropFirst()
         }

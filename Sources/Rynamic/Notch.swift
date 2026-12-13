@@ -388,7 +388,7 @@ struct NotchView: View {
         case .idle:
             guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width + hoverGrowth * 2 }
             let want: CGFloat = activity.hud != nil ? 240 : activity.flash != nil ? flashPillWidth
-                : activity.openCodeAttention ? 280
+                : activity.openCodeAttention ? (model.hoverIdle && !OpenCodeClient.shared.permissions.isEmpty ? 400 : 280)
                 : activity.recordingStart != nil ? 220 : activity.timerActive ? 170
                 : activity.openCodeBusy ? openCodePillWidth : 200
             return max(model.notchSize.width, want) + (activity.burst ? 100 : 0)
@@ -532,7 +532,7 @@ struct NotchView: View {
     /// Only on Macs without a notch; on notched Macs the middle is covered by the camera.
     @ViewBuilder private var idleContent: some View {
         if !model.hasNotch && activity.hasActivity {
-            ActivityPill(fg: fg, big: activity.burst)
+            ActivityPill(fg: fg, big: activity.burst, hovered: model.hoverIdle)
                 .padding(.horizontal, activity.burst ? 18 : (floating ? idleHeight / 2 : 11))
                 .frame(height: activity.burst ? idleHeight + 26 : idleHeight)
         } else if !model.hasNotch {

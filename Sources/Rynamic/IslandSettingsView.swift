@@ -36,6 +36,7 @@ struct IslandSettingsView: View {
     @AppStorage("laOpenCode") private var laOpenCode = true
     @AppStorage("ocSound") private var ocSound = true
     @AppStorage("codeAgent") private var codeAgent = "opencode"
+    @AppStorage("claudePermissionMode") private var claudePermissionMode = "default"
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
     @AppStorage("tabCode") private var tabCode = false
     @AppStorage("readBanners") private var readBanners = false
@@ -147,6 +148,28 @@ struct IslandSettingsView: View {
                     card("Agent") {
                         line("Agent") {
                             Segments(fg: fg, selection: $codeAgent, options: [("OpenCode", "opencode"), ("Claude Code", "claude")])
+                        }
+                        if codeAgent == "claude" {
+                            line("Permissions") {
+                                Menu {
+                                    ForEach(ClaudeCodeBackend.permissionModes, id: \.id) { m in
+                                        Button { OpenCodeClient.shared.claude.setPermissionMode(m.id); claudePermissionMode = m.id } label: {
+                                            if m.id == claudePermissionMode { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if claudePermissionMode == "bypassPermissions" {
+                                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(OCStyle.orange)
+                                        }
+                                        Text(ClaudeCodeBackend.permissionModes.first { $0.id == claudePermissionMode }?.title ?? "Ask every time")
+                                            .font(.system(size: 11.5, weight: .medium))
+                                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.5)
+                                    }
+                                    .foregroundStyle(fg.opacity(0.85))
+                                }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            }
                         }
                     }
                     if codeAgent != "claude" { card("OpenCode") { OpenCodeSetupCard(fg: fg) } }

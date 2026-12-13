@@ -69,6 +69,27 @@ final class OpenCodeClient: ObservableObject {
         var fraction: Double { limit > 0 ? min(1, Double(used) / Double(limit)) : 0 }
     }
 
+    /// A subagent started by a tool call (OpenCode "subagent"/"task", Claude Code "Agent"/"Task"),
+    /// keyed by that tool call's item id.
+    struct Subagent: Equatable {
+        var agent: String
+        var description: String
+        var prompt: String
+        var status: String              // running / completed / error
+        var activity: String?           // what it's doing right now
+        var items: [Item] = []
+        var result: String?
+        var toolUses = 0
+        var tokens = 0
+        var durationMs = 0
+        var childSession: String?       // OpenCode: the child session
+        var agentID: String?            // Claude Code: its transcript (subagents/agent-<id>.jsonl)
+    }
+
+    static func isSubagentTool(_ name: String) -> Bool {
+        ["subagent", "task", "agent"].contains(name.lowercased())
+    }
+
     enum Item: Identifiable, Equatable {
         case user(id: String, text: String)
         case text(id: String, text: String)
@@ -91,7 +112,7 @@ final class OpenCodeClient: ObservableObject {
         didSet {
             guard currentID != oldValue else { return }
             UserDefaults.standard.set(currentID, forKey: isClaude ? "claudeSession" : "ocSession")
-            items = []; streaming = ""; context = nil
+            items = []; streaming = ""; context = nil; subagents = [:]
             if currentID != nil { drafting = false; loadMessages(); loadContext() }
         }
     }
@@ -186,7 +207,7 @@ final class OpenCodeClient: ObservableObject {
     var currentModelName: String {
         if isClaude {
             let m = UserDefaults.standard.string(forKey: "claudeModel") ?? "default"
-            return ClaudeCodeBackend.models.first { $0.modelID == m }?.name ?? m
+            return (models.first { $0.modelID == m } ?? ClaudeCodeBackend.models.first { $0.modelID == m })?.name ?? m
         }
         guard let c = current, !c.model.isEmpty else { return lastModel?.name ?? "model" }
         return models.first { $0.modelID == c.model && (c.provider.isEmpty || $0.providerID == c.provider) }?.name ?? c.model
@@ -209,6 +230,34 @@ final class OpenCodeClient: ObservableObject {
         return current?.agent ?? UserDefaults.standard.string(forKey: "ocLastAgent") }
     /// The composer has focus (the island stays open and takes keyboard input).
     @Published var composerFocused = false
+    /// Claude plan usage windows (5-hour, weekly), from Claude Code's rate_limit_event.
+    struct UsageLimit: Codable, Identifiable, Equatable {
+        var id: String              // five_hour, seven_day, …
+        var utilization: Double     // 0…1
+        var resetsAt: Double        // unix seconds
+        var status: String
+        var title: String {
+            switch id {
+            case "five_hour": return "5-hour limit"
+            case "seven_day": return "Weekly limit"
+            case "seven_day_opus": return "Weekly (Opus)"
+            case "seven_day_sonnet": return "Weekly (Sonnet)"
+            default: return id.replacingOccurrences(of: "_", with: " ").capitalized
+            }
+        }
+    }
+    @Published var usageLimits: [UsageLimit] = {
+        guard let d = UserDefaults.standard.data(forKey: "claudeUsageLimits") else { return [] }
+        return (try? JSONDecoder().decode([UsageLimit].self, from: d)) ?? []
+    }() {
+        didSet { if let d = try? JSONEncoder().encode(usageLimits) { UserDefaults.standard.set(d, forKey: "claudeUsageLimits") } }
+    }
+    @Published var usageUpdated: Date? = UserDefaults.standard.object(forKey: "claudeUsageUpdated") as? Date {
+        didSet { UserDefaults.standard.set(usageUpdated, forKey: "claudeUsageUpdated") }
+    }
+
+    /// Subagents of the open session, by the item id of the tool call that started them.
+    @Published var subagents: [String: Subagent] = [:]
 
     /// Called when the agent needs the user (permission request) so the island can open.
     var onAttention: (() -> Void)?
@@ -706,6 +755,9 @@ final class OpenCodeClient: ObservableObject {
                 (($0["time"] as? [String: Any])?["created"] as? Double ?? 0) < (($1["time"] as? [String: Any])?["created"] as? Double ?? 0)
             }
             self.items = msgs.flatMap(Self.parseMessage)
+            var subs = Self.collectSubagents(msgs)
+            for k in subs.keys { if let old = self.subagents[k] { subs[k]?.items = old.items } }
+            self.subagents = subs
             var files: [String: [Attachment]] = [:]
             for m in msgs where m["type"] as? String == "user" {
                 guard let id = m["id"] as? String else { continue }
@@ -753,6 +805,58 @@ final class OpenCodeClient: ObservableObject {
         default:
             return []
         }
+    }
+
+    /// Subagent tool calls in OpenCode messages, with the child session each one runs in.
+    private static func collectSubagents(_ msgs: [[String: Any]]) -> [String: Subagent] {
+        var out: [String: Subagent] = [:]
+        for m in msgs where m["type"] as? String == "assistant" {
+            let mid = (m["id"] as? String) ?? ""
+            for (i, c) in ((m["content"] as? [[String: Any]]) ?? []).enumerated() {
+                guard c["type"] as? String == "tool", isSubagentTool((c["name"] as? String) ?? "") else { continue }
+                let st = c["state"] as? [String: Any] ?? [:]
+                let input = st["input"] as? [String: Any] ?? [:]
+                let meta = st["metadata"] as? [String: Any] ?? [:]
+                let raw = (st["status"] as? String) ?? "running"
+                let status = raw == "completed" ? "completed" : raw == "error" ? "error" : "running"
+                var result = st["output"] as? String
+                if result == nil, let s = st["content"] as? String { result = s }
+                if result == nil, let blocks = st["content"] as? [[String: Any]] {
+                    let t = blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
+                    if !t.isEmpty { result = t }
+                }
+                out[mid + "-\(i)"] = Subagent(
+                    agent: (input["agent"] as? String) ?? (input["subagent_type"] as? String) ?? "subagent",
+                    description: (input["description"] as? String) ?? "",
+                    prompt: (input["prompt"] as? String) ?? "",
+                    status: status, result: result,
+                    childSession: (meta["sessionID"] as? String) ?? (meta["sessionId"] as? String))
+            }
+        }
+        return out
+    }
+
+    /// Fill in a subagent's own steps (opening its row, and again while it runs).
+    func loadSubagent(_ id: String) {
+        guard let s = subagents[id] else { return }
+        if isClaude { claude.loadSubagent(id); return }
+        guard let child = s.childSession else { return }
+        request("GET", "api/session/\(child)/message", query: ["limit": "80"]) { [weak self] j in
+            guard let self, self.subagents[id] != nil else { return }
+            let msgs = Self.dataArray(j).sorted {
+                (($0["time"] as? [String: Any])?["created"] as? Double ?? 0) < (($1["time"] as? [String: Any])?["created"] as? Double ?? 0)
+            }
+            let items = msgs.flatMap(Self.parseMessage).filter { if case .user = $0 { return false }; return true }
+            self.subagents[id]?.items = items
+            self.subagents[id]?.toolUses = items.filter { if case .tool = $0 { return true }; return false }.count
+        }
+    }
+
+    /// The live activity of a subagent: OpenCode tracks its child session like any other.
+    func subagentActivity(_ id: String) -> String? {
+        guard let s = subagents[id], s.status == "running" else { return nil }
+        if let child = s.childSession { return activity[child] }
+        return s.activity
     }
 
     private static func tool(id: String, _ c: [String: Any]) -> Item {
@@ -885,11 +989,15 @@ final class OpenCodeClient: ObservableObject {
         }
     }
 
-    func loadContext() {
+    func loadContext(detailed: Bool = false) {
         if isClaude {
             // From the session file's last model call, and from each turn after that.
-            // (Opening a session reads the file already; only read again if that hasn't landed.)
-            if let sid = currentID { if context == nil { claude.loadMessages(sid) } } else { claude.setContext(nil) }
+            // Opening a session reads the file already; the panel asks Claude Code itself (/context).
+            if let sid = currentID {
+                if context == nil { claude.loadMessages(sid) }
+                if detailed { claude.refreshContext(sid) }
+            } else { claude.setContext(nil) }
+            if detailed, (usageUpdated.map { Date().timeIntervalSince($0) > 60 } ?? true) { claude.refreshUsage() }
             return
         }
         guard let sid = currentID else { return }
@@ -1234,6 +1342,11 @@ final class OpenCodeClient: ObservableObject {
                 let name = activity[sid] ?? "tool"
                 let s = Self.summary(name: name, input: input)
                 activity[sid] = s.isEmpty ? name : "\(name) \(s)"
+                // A subagent of the open session: show its step on the parent too.
+                if let (_, sub) = subagents.first(where: { $0.value.childSession == sid && $0.value.status == "running" }),
+                   let parent = currentID, let a = activity[sid] {
+                    activity[parent] = "agent \(sub.agent): " + OCActivity.text(a)
+                }
             }
             if isCurrent { scheduleReload() }
         case "session.compaction.started":

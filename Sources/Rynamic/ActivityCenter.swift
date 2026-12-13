@@ -459,6 +459,8 @@ struct ActivityPill: View {
     let fg: Color
     /// Briefly large (burst) before shrinking to the pill.
     var big = false
+    /// Cursor over the pill: a permission ask shows its buttons.
+    var hovered = false
     @ObservedObject var center = ActivityCenter.shared
     @ObservedObject private var np = NowPlaying.shared
 
@@ -498,7 +500,7 @@ struct ActivityPill: View {
             } else if let f = center.flash {
                 FlashContent(flash: f, fg: fg, k: k).id(f.id)
             } else if center.openCodeAttention {
-                OCPillContent(fg: fg, k: k)
+                OCPillContent(fg: fg, k: k, hovered: hovered)
             } else if let start = center.recordingStart {
                 HStack(spacing: 7 * k) {
                     Circle().fill(Color.red).frame(width: 7 * k, height: 7 * k)
@@ -534,7 +536,7 @@ struct ActivityPill: View {
                     }
                 }
             } else if center.openCodeBusy {
-                OCPillContent(fg: fg, k: k)
+                OCPillContent(fg: fg, k: k, hovered: hovered)
             } else if center.musicActive {
                 // Music: only when nothing else is running.
                 HStack(spacing: 7 * k) {

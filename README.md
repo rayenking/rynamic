@@ -136,11 +136,18 @@ the same as in the terminal.
 
 - Sessions are Claude Code's own (`~/.claude/projects`): open one to see its history and
   carry on. Removing a session in Rynamic only hides it; its files are never deleted.
-- Permission asks show in the island (Deny, Allow once, Always allow). Pick how often it
-  asks in Settings → Code: every time, accept edits, plan only or auto.
-- Models (Default, Opus, Sonnet, Haiku, 1M context) and agents from `~/.claude/agents`.
+- Sessions running in a terminal are followed live: new messages appear in the island, and
+  it shows when Claude Code is working and plays the Done sound when it finishes.
+- Permission asks show in the island (Deny, Allow once, Always allow), and right in the
+  pill when you hover it. Pick the mode in Settings → Code: ask every time, accept edits,
+  plan only, auto, don't ask, or bypass permissions (use that only in folders you trust).
+- Subagents get their own row: what they're doing now, and when opened, their steps and
+  answer. OpenCode subagents show the same way.
+- Models are the ones Claude Code offers your account; agents come from `~/.claude/agents`.
 - Slash commands, skills and your custom commands are passed through to Claude Code.
-- Context shows the tokens in use (Claude Code reports a total, not a breakdown).
+- Context shows what `/context` shows (the real limit and a breakdown), plus your plan's
+  5-hour and weekly usage. Reading these sends no prompt and uses no tokens.
+- A session's `claude` process stops after 10 idle minutes; the next prompt resumes it.
 - Not available with Claude Code: `/undo`, `/redo` and the web button (OpenCode only).
 
 ### Open and Reply

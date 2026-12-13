@@ -365,11 +365,15 @@ private struct IslandTab: View {
                     .disabled(codeAgent == "claude" ? ClaudeCodeBackend.binaryPath == nil : !ocSetup.installed)
                 Group {
                     if codeAgent == "claude" {
-                        Picker("Permissions", selection: $claudePermissionMode) {
-                            Text("Ask every time").tag("default")
-                            Text("Accept edits").tag("acceptEdits")
-                            Text("Plan only").tag("plan")
-                            Text("Auto").tag("auto")
+                        Picker("Permissions", selection: Binding(
+                            get: { claudePermissionMode },
+                            set: { OpenCodeClient.shared.claude.setPermissionMode($0); claudePermissionMode = $0 })) {
+                            ForEach(ClaudeCodeBackend.permissionModes, id: \.id) { m in Text(m.title).tag(m.id) }
+                        }
+                        if claudePermissionMode == "bypassPermissions" {
+                            Label("Claude Code can edit files and run commands without asking. Use it only in folders you trust.",
+                                  systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption).foregroundStyle(.orange)
                         }
                     }
                     Toggle("Show OpenCode activity in the idle island", isOn: $laOpenCode)

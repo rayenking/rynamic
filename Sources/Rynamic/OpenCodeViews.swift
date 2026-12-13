@@ -75,7 +75,7 @@ struct OCPermissionCard: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(OCStyle.orange)
-                Text("OpenCode needs permission").font(.system(size: 13, weight: .semibold))
+                Text("\(CodeAgentKind.current.title) needs permission").font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if let s = oc.sessions.first(where: { $0.id == p.sessionID }) {
                     Text(s.title).font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.5)).lineLimit(1)
@@ -204,10 +204,25 @@ struct OCTranscript: View {
                 }
                 .padding(.vertical, 2)
             }
-            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
-            .onChange(of: oc.items.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .defaultScrollAnchor(.bottom)
+            .onAppear { settle(proxy) }
+            .onChange(of: oc.items.count) { old, new in
+                // A whole history arriving: jump (rows below aren't measured yet, so scroll again once they are).
+                if old == 0 || new - old > 2 { settle(proxy) }
+                else { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            }
+            .onChange(of: oc.items.last?.id) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: oc.streaming) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
-            .onChange(of: oc.currentID) { _, _ in DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: oc.currentID) { _, _ in settle(proxy) }
+        }
+    }
+
+    /// Scroll to the end, then again after the lazy rows have been laid out (their real heights
+    /// replace estimates, which otherwise leaves the view stuck in the middle of a long chat).
+    private func settle(_ proxy: ScrollViewProxy) {
+        proxy.scrollTo("bottom", anchor: .bottom)
+        for delay in [0.05, 0.2, 0.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { proxy.scrollTo("bottom", anchor: .bottom) }
         }
     }
 
@@ -270,8 +285,12 @@ struct OCTranscript: View {
             .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovered = inside ? id : (hovered == id ? nil : hovered) } }
         case .text(_, let t):
             assistant(t)
-        case .tool(_, let name, let summary, let status, let a, let r, let diff):
-            OCToolRow(name: name, summary: summary, status: status, added: a, removed: r, diff: diff, fg: fg, bordered: big)
+        case .tool(let id, let name, let summary, let status, let a, let r, let diff):
+            if OpenCodeClient.isSubagentTool(name), oc.subagents[id] != nil {
+                OCSubagentRow(id: id, fg: fg, bordered: big)
+            } else {
+                OCToolRow(name: name, summary: summary, status: status, added: a, removed: r, diff: diff, fg: fg, bordered: big)
+            }
         case .error(_, let t):
             Label(t, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11.5))
                 .foregroundStyle(OCStyle.red)
@@ -700,6 +719,7 @@ struct OCContextView: View {
                     stat("Cache read", OCContextRing.k(c.cacheRead))
                     stat("New input", OCContextRing.k(c.lastInput))
                 }
+                if oc.isClaude && !oc.usageLimits.isEmpty { OCUsageLimits(fg: fg) }
                 Text("WHAT'S IN THE SESSION").font(.system(size: 9.5, weight: .bold)).tracking(0.6).foregroundStyle(fg.opacity(0.45))
                 ScrollView {
                     VStack(spacing: 4) {
@@ -740,7 +760,7 @@ struct OCContextView: View {
             }
         }
         .foregroundStyle(fg)
-        .onAppear { oc.loadContext() }
+        .onAppear { oc.loadContext(detailed: true) }
     }
 
     private func stat(_ t: String, _ v: String) -> some View {
@@ -765,7 +785,7 @@ struct OCContextView: View {
         case "reasoning": return "Reasoning"
         case "media": return "Images"
         case "notices": return "Notices"
-        default: return id.capitalized
+        default: return id.contains(" ") || id.first?.isUppercase == true ? id : id.capitalized
         }
     }
 }
@@ -1061,10 +1081,34 @@ struct CodeTabView: View {
 struct OCPillContent: View {
     let fg: Color
     let k: CGFloat
+    var hovered = false
     @ObservedObject private var oc = OpenCodeClient.shared
 
+    private func pillButton(_ t: String, strong: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(t).font(.system(size: 10.5 * k, weight: .semibold))
+                .foregroundStyle(strong ? IslandColors.foreground(for: fg) : fg)
+                .padding(.horizontal, 8 * k).padding(.vertical, 3 * k)
+                .background(Capsule().fill(strong ? fg : fg.opacity(0.12)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     var body: some View {
-        if !oc.permissions.isEmpty {
+        if let p = oc.permissions.first, hovered {
+            // Hovered: answer right from the pill.
+            HStack(spacing: 6 * k) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(OCStyle.orange)
+                Text(OCStyle.permissionLabel(p.action) + " " + (p.resources.first ?? p.message))
+                    .lineLimit(1).truncationMode(.middle).foregroundStyle(fg.opacity(0.85))
+                Spacer(minLength: 4)
+                pillButton("Deny", strong: false) { oc.reply(p, "reject") }
+                pillButton("Allow", strong: false) { oc.reply(p, "once") }
+                pillButton("Always", strong: true) { oc.reply(p, "always") }
+            }
+            .transition(.opacity)
+        } else if !oc.permissions.isEmpty {
             HStack(spacing: 7 * k) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(OCStyle.orange)
                 Text(CodeAgentKind.current.title).lineLimit(1)
@@ -1444,5 +1488,184 @@ struct OCSentAttachments: View {
                 }
             }
         }
+    }
+}
+
+/// A subagent's tool call: its name and task, what it's doing now while it runs, and (opened)
+/// its prompt, its own steps and its answer.
+struct OCSubagentRow: View {
+    let id: String
+    let fg: Color
+    var bordered = false
+    @ObservedObject private var oc = OpenCodeClient.shared
+    @State private var open = false
+    @State private var showPrompt = false
+
+    private var run: OpenCodeClient.Subagent? { oc.subagents[id] }
+
+    var body: some View {
+        if let s = run {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() }; if open { oc.loadSubagent(id) } } label: {
+                    header(s)
+                }
+                .buttonStyle(.plain)
+                if s.status == "running", let a = oc.subagentActivity(id) ?? s.activity {
+                    HStack(spacing: 6) {
+                        OCActivityIcon(kind: OCActivity.kind(a), color: fg.opacity(0.6), size: 10)
+                        Text(OCActivity.text(a)).font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(fg.opacity(0.6)).lineLimit(1).truncationMode(.middle)
+                            .contentTransition(.opacity)
+                    }
+                    .padding(.leading, 30).padding(.trailing, 9).padding(.bottom, 6)
+                    .animation(.easeOut(duration: 0.2), value: a)
+                }
+                if open { detail(s) }
+            }
+            .background(RoundedRectangle(cornerRadius: 8).fill(fg.opacity(bordered ? 0 : 0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(fg.opacity(bordered ? 0.1 : 0), lineWidth: 1))
+            .overlay(alignment: .leading) {
+                Rectangle().fill(OCStyle.accent.opacity(s.status == "running" ? 0.9 : 0.45)).frame(width: 2.5).padding(.vertical, 6)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            // While it runs and is open, keep its steps fresh (OpenCode: its child session).
+            .task(id: open && s.status == "running") {
+                guard open && s.status == "running" else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    oc.loadSubagent(id)
+                }
+            }
+        }
+    }
+
+    private func header(_ s: OpenCodeClient.Subagent) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "person.2.fill").font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(OCStyle.accent).frame(width: 14)
+            Text(s.agent).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(fg.opacity(0.85))
+            Text(s.description).font(.system(size: 11)).foregroundStyle(fg.opacity(0.6))
+                .lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 4)
+            if s.toolUses > 0 {
+                Text("\(s.toolUses) tool\(s.toolUses == 1 ? "" : "s")").font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(fg.opacity(0.45))
+            }
+            if s.durationMs > 0 && s.status != "running" {
+                Text(Self.duration(s.durationMs)).font(.system(size: 10, design: .monospaced)).foregroundStyle(fg.opacity(0.45))
+            }
+            switch s.status {
+            case "completed": Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(OCStyle.green)
+            case "error": Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(OCStyle.red)
+            default: OCSpinner(color: fg.opacity(0.7), size: 10)
+            }
+            Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(fg.opacity(0.4))
+        }
+        .padding(.leading, 9).padding(.trailing, 9).padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+
+    private func detail(_ s: OpenCodeClient.Subagent) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !s.prompt.isEmpty {
+                Button { withAnimation(.easeOut(duration: 0.15)) { showPrompt.toggle() } } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Task").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(fg.opacity(0.45))
+                        Text(s.prompt).font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.65))
+                            .lineLimit(showPrompt ? nil : 3).multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if s.items.isEmpty {
+                Text(s.status == "running" ? "Starting…" : (s.agentID == nil && s.childSession == nil ? "No steps recorded" : "Loading steps…"))
+                    .font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.45))
+            } else {
+                ForEach(s.items.suffix(40)) { it in step(it) }
+            }
+            if let r = s.result, !r.isEmpty {
+                Text("Result").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(fg.opacity(0.45)).padding(.top, 2)
+                OCMarkdownView(text: r, fg: fg, big: false)
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, 9).padding(.bottom, 8).padding(.top, 2)
+    }
+
+    @ViewBuilder private func step(_ it: OpenCodeClient.Item) -> some View {
+        switch it {
+        case .tool(_, let name, let summary, let status, let a, let r, let diff):
+            OCToolRow(name: name, summary: summary, status: status, added: a, removed: r, diff: diff, fg: fg, bordered: true)
+        case .text(_, let t):
+            OCMarkdownView(text: t, fg: fg.opacity(0.85), big: false)
+        case .error(_, let t):
+            Label(t, systemImage: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(OCStyle.red)
+        case .user:
+            EmptyView()
+        }
+    }
+
+    static func duration(_ ms: Int) -> String {
+        let s = ms / 1000
+        return s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s"
+    }
+}
+
+/// Claude plan usage (5-hour and weekly windows), as Claude Code last reported it.
+struct OCUsageLimits: View {
+    let fg: Color
+    @ObservedObject private var oc = OpenCodeClient.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("PLAN USAGE").font(.system(size: 9.5, weight: .bold)).tracking(0.6).foregroundStyle(fg.opacity(0.45))
+                Spacer()
+                if let u = oc.usageUpdated {
+                    Text("as of " + u.formatted(.relative(presentation: .named)))
+                        .font(.system(size: 9.5)).foregroundStyle(fg.opacity(0.4))
+                }
+            }
+            ForEach(oc.usageLimits) { l in
+                let expired = l.resetsAt > 0 && Date(timeIntervalSince1970: l.resetsAt) < Date()
+                let used = expired ? 0 : l.utilization
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(l.title).font(.system(size: 11.5))
+                        Spacer()
+                        Text("\(Int((used * 100).rounded()))%").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                    }
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(fg.opacity(0.1))
+                            Capsule().fill(Self.color(used, fg: fg)).frame(width: max(3, g.size.width * min(1, used)))
+                        }
+                    }
+                    .frame(height: 5)
+                    if l.resetsAt > 0 && !expired {
+                        Text("Resets " + Self.reset(Date(timeIntervalSince1970: l.resetsAt)))
+                            .font(.system(size: 9.5)).foregroundStyle(fg.opacity(0.45))
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    static func color(_ u: Double, fg: Color) -> Color {
+        u >= 0.9 ? OCStyle.red : u >= 0.7 ? OCStyle.orange : OCStyle.accent
+    }
+
+    static func reset(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "EEE HH:mm"
+        return (Calendar.current.isDateInToday(d) ? "at " : "") + f.string(from: d) + " · in " + Self.left(d)
+    }
+
+    static func left(_ d: Date) -> String {
+        let m = max(0, Int(d.timeIntervalSinceNow / 60))
+        return m < 60 ? "\(m)m" : m < 1440 ? "\(m / 60)h \(m % 60)m" : "\(m / 1440)d \(m % 1440 / 60)h"
     }
 }
