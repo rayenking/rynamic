@@ -117,15 +117,26 @@ final class ClaudeCodeBackend {
     private static func sessionTitle(_ f: URL) -> String? {
         guard let h = try? FileHandle(forReadingFrom: f) else { return nil }
         defer { try? h.close() }
-        let head = (try? h.read(upToCount: 400_000)) ?? Data()
+        // Sessions continued after a compaction (Claude Desktop does this) start with a few hundred KB
+        // of carried-over context before the first prompt.
+        let head = (try? h.read(upToCount: 1_500_000)) ?? Data()
+        // A side chat (Claude Desktop) or a branch starts as a copy of another session's records, still
+        // tagged with that session's id: skip those, or it shows up as a second copy of its parent.
+        let own = f.deletingPathExtension().lastPathComponent
+        var title: String?
         for line in String(decoding: head, as: UTF8.self).split(separator: "\n") {
             guard let d = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+            if let sid = d["sessionId"] as? String, sid != own { continue }
             if d["type"] as? String == "summary", let s = d["summary"] as? String, !s.isEmpty { return String(s.prefix(80)) }
-            guard d["type"] as? String == "user", d["isMeta"] as? Bool != true,
+            // A name given in Claude Desktop (or with /rename).
+            if d["type"] as? String == "custom-title", let s = d["customTitle"] as? String, !s.isEmpty {
+                title = String(s.prefix(80)); continue
+            }
+            guard d["type"] as? String == "user", d["isMeta"] as? Bool != true, d["isCompactSummary"] as? Bool != true,
                   let text = Self.userText((d["message"] as? [String: Any])?["content"]) else { continue }
             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if t.isEmpty || t.hasPrefix("<") { continue }
-            return String(t.split(separator: "\n").first.map(String.init)?.prefix(80) ?? "Session")
+            return title ?? String(t.split(separator: "\n").first.map(String.init)?.prefix(80) ?? "Session")
         }
         return nil
     }
