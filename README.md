@@ -13,7 +13,8 @@
 Rynamic shows notifications from every app in a small island at the top center of the
 screen (in the notch, or a drawn notch on Macs without one), in place of the built-in
 banners. It also hosts live activities, media controls, a file shelf, a few quick tools and
-a chat with your local [OpenCode](https://opencode.ai) agent.
+a chat with a coding agent on your Mac: [OpenCode](https://opencode.ai) or
+[Claude Code](https://claude.com/product/claude-code).
 
 Written in Swift with SwiftUI and AppKit. Free and open source under the MIT License.
 
@@ -91,10 +92,11 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   (Game Mode), and screen unlocked. Each one can be turned off.
 - Volume and brightness HUD, which can optionally replace the macOS HUD.
 
-### Code tab (OpenCode)
+### Code tab (OpenCode or Claude Code)
 
 The Code tab is optional and off by default: if you only want the island, Rynamic never
-starts or talks to OpenCode. Turn it on in **Settings → Code**, where you can also:
+starts or talks to a coding agent. Turn it on in **Settings → Code** and pick the agent:
+OpenCode or Claude Code (see [Claude Code](#claude-code) below). For OpenCode you can also:
 
 - install OpenCode with its official installer (`opencode.ai/v2/install`), with a
   progress bar while it downloads;
@@ -111,16 +113,35 @@ and signs in with the password in `~/.config/opencode/service.json`.
 - Pick the agent and model, run slash commands (`/new`, `/compact`, `/undo`, `/theme`,
   `/web` and your custom commands).
 - Answer OpenCode's questions and permission requests right in the island.
-- Context usage: a ring shows how full the context window is. Click it for a breakdown
-  beside the island and a **Compact now** button.
-- Code block themes: Rynamic, Monokai, Dracula, One Dark, GitHub, Nord, Tokyo Night,
-  Solarized and Catppuccin.
-- Optional sounds when OpenCode finishes, fails or needs you. While it works, the idle
-  pill shows what it is doing.
-- The compass button opens OpenCode web in your browser, already signed in through a
-  one-time pairing link.
+- Context usage: a ring shows how full the context window is. Click it for a colored
+  breakdown beside the island. `/compact` summarizes older messages.
+- Attach files and images: the paperclip, drag and drop, or paste an image (⌘V). Click an
+  attachment to preview it, before or after sending.
+- Code blocks and diffs with line numbers, a Copy button and syntax colors. Themes:
+  Rynamic, Santoryu (dark and light), Monokai, Dracula, One Dark, GitHub, Nord,
+  Tokyo Night, Solarized and Catppuccin.
+- Optional sounds when the agent finishes, fails or needs you; pick each one, or use your
+  own sound file. While it works, the idle pill shows what it is doing.
+- The compass button opens the current session in OpenCode web, already signed in
+  through a one-time pairing link.
 - Drag the bottom-right corner to resize the chat. When the island closes, keyboard focus
   goes back to the app you were using.
+
+#### Claude Code
+
+With **Agent: Claude Code**, Rynamic runs `claude -p` on your Mac in stream-json mode, one
+process per open session, with your own Claude Code login. Your settings, skills,
+`CLAUDE.md`, memory and MCP servers all apply, and each prompt counts against your plan
+the same as in the terminal.
+
+- Sessions are Claude Code's own (`~/.claude/projects`): open one to see its history and
+  carry on. Removing a session in Rynamic only hides it; its files are never deleted.
+- Permission asks show in the island (Deny, Allow once, Always allow). Pick how often it
+  asks in Settings → Code: every time, accept edits, plan only or auto.
+- Models (Default, Opus, Sonnet, Haiku, 1M context) and agents from `~/.claude/agents`.
+- Slash commands, skills and your custom commands are passed through to Claude Code.
+- Context shows the tokens in use (Claude Code reports a total, not a breakdown).
+- Not available with Claude Code: `/undo`, `/redo` and the web button (OpenCode only).
 
 ### Open and Reply
 
@@ -149,7 +170,8 @@ required, Instant mode).
 - macOS 14 or later (developed on macOS 26)
 - Xcode Command Line Tools (Swift 5.9+)
 - For the optional Code tab: [OpenCode](https://opencode.ai) (it can be installed from
-  Settings → Code)
+  Settings → Code) or [Claude Code](https://claude.com/product/claude-code), installed and
+  signed in once in the terminal
 
 Rynamic is not notarized, so there is no prebuilt download yet: build it from source as
 shown below.

@@ -253,6 +253,8 @@ private struct IslandTab: View {
     @AppStorage("laGame") private var laGame = true
     @AppStorage("laOpenCode") private var laOpenCode = true
     @AppStorage("ocSound") private var ocSound = true
+    @AppStorage("codeAgent") private var codeAgent = "opencode"
+    @AppStorage("claudePermissionMode") private var claudePermissionMode = "default"
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
     @AppStorage("tabCode") private var tabCode = false
     @ObservedObject private var ocSetup = OpenCodeSetup.shared
@@ -350,9 +352,26 @@ private struct IslandTab: View {
                     .disabled(!hudEnabled).padding(.leading, 16)
             }
             Section {
-                OpenCodeSetupCard(fg: .primary)
-                Toggle("Show the Code tab", isOn: $tabCode).disabled(!ocSetup.installed)
+                Picker("Agent", selection: $codeAgent) {
+                    Text("OpenCode").tag("opencode")
+                    Text("Claude Code").tag("claude")
+                }
+                if codeAgent == "claude" {
+                    ClaudeCodeSetupRow()
+                } else {
+                    OpenCodeSetupCard(fg: .primary)
+                }
+                Toggle("Show the Code tab", isOn: $tabCode)
+                    .disabled(codeAgent == "claude" ? ClaudeCodeBackend.binaryPath == nil : !ocSetup.installed)
                 Group {
+                    if codeAgent == "claude" {
+                        Picker("Permissions", selection: $claudePermissionMode) {
+                            Text("Ask every time").tag("default")
+                            Text("Accept edits").tag("acceptEdits")
+                            Text("Plan only").tag("plan")
+                            Text("Auto").tag("auto")
+                        }
+                    }
                     Toggle("Show OpenCode activity in the idle island", isOn: $laOpenCode)
                     Toggle("Play a sound when OpenCode finishes or needs you", isOn: $ocSound)
                     if ocSound {
@@ -364,9 +383,11 @@ private struct IslandTab: View {
                 }
                 .disabled(!tabCode)
             } header: {
-                Text("Code (OpenCode)")
+                Text("Code")
             } footer: {
-                Text("Optional. The Code tab chats with the OpenCode coding agent running on this Mac. While it's off, Rynamic never starts or talks to OpenCode.")
+                Text(codeAgent == "claude"
+                     ? "Optional. The Code tab runs Claude Code on this Mac with your own login, settings, skills and CLAUDE.md. Permission asks show in the island. Sessions are Claude Code's own; removing one here only hides it."
+                     : "Optional. The Code tab chats with the OpenCode coding agent running on this Mac. While it's off, Rynamic never starts or talks to OpenCode.")
             }
             Section("Menu") {
                 Picker("Screenshot", selection: $screenshotMode) {
@@ -515,7 +536,7 @@ private struct AboutTab: View {
                 Text("Rynamic").font(.system(size: 26, weight: .bold))
                 Text(version).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            Text("A Dynamic Island for your Mac: notifications, live activities, media, quick tools and an OpenCode coding agent in one small island at the top of the screen.")
+            Text("A Dynamic Island for your Mac: notifications, live activities, media, quick tools and a coding agent (OpenCode or Claude Code) in one small island at the top of the screen.")
                 .font(.system(size: 12.5)).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 .frame(maxWidth: 400)
             HStack(spacing: 10) {
@@ -530,7 +551,8 @@ private struct AboutTab: View {
             Divider().frame(maxWidth: 420).padding(.top, 4)
             VStack(spacing: 6) {
                 Text("ACKNOWLEDGEMENTS").font(.system(size: 10, weight: .semibold)).tracking(0.6).foregroundStyle(.tertiary)
-                credit("OpenCode", "the coding agent behind the Code tab", "https://opencode.ai")
+                credit("OpenCode", "a coding agent for the Code tab", "https://opencode.ai")
+                credit("Claude Code", "a coding agent for the Code tab, by Anthropic", "https://claude.com/product/claude-code")
                 credit("mediaremote-adapter", "by Jonas van den Berg and contributors, BSD-3-Clause",
                        "https://github.com/ungive/mediaremote-adapter")
             }
@@ -548,6 +570,35 @@ private struct AboutTab: View {
         HStack(spacing: 4) {
             Link(name, destination: URL(string: url)!).font(.system(size: 11.5, weight: .medium))
             Text("\u{00B7} " + what).font(.system(size: 11.5)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Settings row for Claude Code: found or not, and its version.
+private struct ClaudeCodeSetupRow: View {
+    @State private var version: String?
+
+    var body: some View {
+        HStack {
+            Image(systemName: ClaudeCodeBackend.binaryPath != nil ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(ClaudeCodeBackend.binaryPath != nil ? .green : .red)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ClaudeCodeBackend.binaryPath != nil ? "Claude Code found" : "Claude Code is not installed")
+                Text(ClaudeCodeBackend.binaryPath.map { (version.map { "\($0) · " } ?? "") + $0 } ?? "Install it, sign in once in Terminal, then come back.")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Spacer()
+            if ClaudeCodeBackend.binaryPath == nil {
+                Link("Get Claude Code", destination: URL(string: "https://claude.com/product/claude-code")!)
+            }
+        }
+        .task {
+            guard let bin = ClaudeCodeBackend.binaryPath else { return }
+            let p = Process(); let out = Pipe()
+            p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["--version"]; p.standardOutput = out
+            try? p.run(); p.waitUntilExit()
+            version = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 }

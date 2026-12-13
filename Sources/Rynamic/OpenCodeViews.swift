@@ -1023,7 +1023,9 @@ struct CodeTabView: View {
             }
             .buttonStyle(.plain).help("Context usage")
             iconButton("plus", help: "New session") { oc.startDraft() }
-            iconButton("safari", help: "Open this session in OpenCode web") { oc.openWeb() }
+            if !oc.isClaude {
+                iconButton("safari", help: "Open this session in OpenCode web") { oc.openWeb() }
+            }
         }
     }
 
@@ -1065,14 +1067,14 @@ struct OCPillContent: View {
         if !oc.permissions.isEmpty {
             HStack(spacing: 7 * k) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(OCStyle.orange)
-                Text("OpenCode").lineLimit(1)
+                Text(CodeAgentKind.current.title).lineLimit(1)
                 Spacer(minLength: 6)
                 Text("Needs permission").foregroundStyle(OCStyle.orange).lineLimit(1)
             }
         } else if !oc.forms.isEmpty {
             HStack(spacing: 7 * k) {
                 Image(systemName: "questionmark.bubble.fill").foregroundStyle(fg)
-                Text("OpenCode").lineLimit(1)
+                Text(CodeAgentKind.current.title).lineLimit(1)
                 Spacer(minLength: 6)
                 Text("Has a question").foregroundStyle(fg.opacity(0.75)).lineLimit(1)
             }
@@ -1124,7 +1126,7 @@ struct OCSessionPill: View {
                 OpenCodeMark(color: bg).frame(width: 13, height: 16)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text("OpenCode · \(oc.currentAgentName)").font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Text("\(CodeAgentKind.current.title) · \(oc.currentAgentName)").font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 Text(status).font(.system(size: 10)).foregroundStyle(ink.opacity(0.6)).lineLimit(1)
             }
             .frame(maxWidth: 190, alignment: .leading)

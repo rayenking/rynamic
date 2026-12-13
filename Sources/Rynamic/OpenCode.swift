@@ -85,26 +85,26 @@ final class OpenCodeClient: ObservableObject {
 
     enum ConnState: Equatable { case connecting, connected, offline(String) }
 
-    @Published private(set) var state: ConnState = .connecting
-    @Published private(set) var sessions: [Session] = []
+    @Published var state: ConnState = .connecting
+    @Published var sessions: [Session] = []
     @Published var currentID: String? {
         didSet {
             guard currentID != oldValue else { return }
-            UserDefaults.standard.set(currentID, forKey: "ocSession")
+            UserDefaults.standard.set(currentID, forKey: isClaude ? "claudeSession" : "ocSession")
             items = []; streaming = ""; context = nil
             if currentID != nil { drafting = false; loadMessages(); loadContext() }
         }
     }
-    @Published private(set) var items: [Item] = []
+    @Published var items: [Item] = []
     /// Assistant text still streaming in for the current session.
-    @Published private(set) var streaming = ""
-    @Published private(set) var busy: Set<String> = []
+    @Published var streaming = ""
+    @Published var busy: Set<String> = []
     /// What the agent is doing right now, per session ("edit Notch.swift").
-    @Published private(set) var activity: [String: String] = [:]
-    @Published private(set) var busySince: [String: Date] = [:]
-    @Published private(set) var permissions: [Permission] = []
-    @Published private(set) var forms: [Form] = []
-    @Published private(set) var models: [Model] = []
+    @Published var activity: [String: String] = [:]
+    @Published var busySince: [String: Date] = [:]
+    @Published var permissions: [Permission] = []
+    @Published var forms: [Form] = []
+    @Published var models: [Model] = []
     @Published var project: String = UserDefaults.standard.string(forKey: "ocProject")
         ?? FileManager.default.homeDirectoryForCurrentUser.path {
         didSet {
@@ -133,16 +133,16 @@ final class OpenCodeClient: ObservableObject {
         let thumbnail: NSImage?
     }
     /// "New session": nothing selected yet; the session is created with the first message (like the web app).
-    @Published private(set) var drafting = false
-    @Published private(set) var context: ContextUsage?
+    @Published var drafting = false
+    @Published var context: ContextUsage?
     enum PickerKind { case model, agent, theme, project, session, context }
     /// The island shows a picker (model / agent) in place of the transcript.
     @Published var picker: PickerKind?
 
     struct Agent: Identifiable, Hashable { let id: String; let name: String; let description: String }
     struct Command: Identifiable, Hashable { var id: String { name }; let name: String; let description: String; let builtin: Bool }
-    @Published private(set) var agents: [Agent] = []
-    @Published private(set) var commands: [Command] = []
+    @Published var agents: [Agent] = []
+    @Published var commands: [Command] = []
     /// Highlighted row in the "/" command list.
     @Published var slashIndex = 0
 
@@ -174,12 +174,20 @@ final class OpenCodeClient: ObservableObject {
     }
 
     var currentAgentName: String {
+        if isClaude {
+            let a = UserDefaults.standard.string(forKey: "claudeAgent") ?? ""
+            return a.isEmpty ? "claude" : a
+        }
         guard let a = current?.agent ?? UserDefaults.standard.string(forKey: "ocLastAgent"), !a.isEmpty else { return "agent" }
         return agents.first { $0.id == a }?.name ?? a
     }
 
     /// Display name of the current session's model ("model" when unknown).
     var currentModelName: String {
+        if isClaude {
+            let m = UserDefaults.standard.string(forKey: "claudeModel") ?? "default"
+            return ClaudeCodeBackend.models.first { $0.modelID == m }?.name ?? m
+        }
         guard let c = current, !c.model.isEmpty else { return lastModel?.name ?? "model" }
         return models.first { $0.modelID == c.model && (c.provider.isEmpty || $0.providerID == c.provider) }?.name ?? c.model
     }
@@ -190,12 +198,15 @@ final class OpenCodeClient: ObservableObject {
         return models.first { $0.id == id }
     }
     var currentModelID: String? {
+        if isClaude { return "claude/" + (UserDefaults.standard.string(forKey: "claudeModel") ?? "default") }
         if let c = current, !c.model.isEmpty {
             return models.first { $0.modelID == c.model && (c.provider.isEmpty || $0.providerID == c.provider) }?.id
         }
         return lastModel?.id
     }
-    var currentAgentID: String? { current?.agent ?? UserDefaults.standard.string(forKey: "ocLastAgent") }
+    var currentAgentID: String? {
+        if isClaude { let a = UserDefaults.standard.string(forKey: "claudeAgent") ?? ""; return a.isEmpty ? "default" : a }
+        return current?.agent ?? UserDefaults.standard.string(forKey: "ocLastAgent") }
     /// The composer has focus (the island stays open and takes keyboard input).
     @Published var composerFocused = false
 
@@ -204,12 +215,19 @@ final class OpenCodeClient: ObservableObject {
 
     private var base: URL?
     private var auth = ""
+    /// Claude Code as the agent instead of OpenCode ("codeAgent" setting).
+    lazy var claude = ClaudeCodeBackend(store: self)
+    var isClaude: Bool { CodeAgentKind.current == .claude }
+    private var startedKind: CodeAgentKind?
     private var stream: Task<Void, Never>?
     private var reloadWork: DispatchWorkItem?
     private var started = false
 
     /// The Code tab is opt-in (Settings → Code): with it off, Rynamic never talks to OpenCode.
-    var enabled: Bool { UserDefaults.standard.bool(forKey: "tabCode") && OpenCodeSetup.binaryPath != nil }
+    var enabled: Bool {
+        UserDefaults.standard.bool(forKey: "tabCode")
+            && (isClaude ? ClaudeCodeBackend.binaryPath != nil : OpenCodeSetup.binaryPath != nil)
+    }
     private var enableWatch: NSObjectProtocol?
     var current: Session? { sessions.first { $0.id == currentID } }
 
@@ -244,19 +262,29 @@ final class OpenCodeClient: ObservableObject {
             enableWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
                                                                  object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
+                if self.started, let k = self.startedKind, k != CodeAgentKind.current {
+                    // Switched between OpenCode and Claude Code: start over with the other one.
+                    self.started = false
+                    self.disconnect("Switching agent")
+                    self.sessions = []; self.items = []; self.streaming = ""; self.context = nil
+                    self.permissions = []; self.forms = []; self.models = []; self.agents = []; self.commands = []
+                    self.currentID = nil; self.drafting = false
+                }
                 if self.enabled && !self.started { self.start() }
                 else if !self.enabled && self.started { self.started = false; self.disconnect("Code tab is off") }
             }
         }
         guard !started, enabled else { return }
         started = true
-        currentID = UserDefaults.standard.string(forKey: "ocSession")
+        startedKind = CodeAgentKind.current
+        currentID = UserDefaults.standard.string(forKey: isClaude ? "claudeSession" : "ocSession")
         connect()
     }
 
     private func connect() {
         // Demo mode never talks to the real server: it shows sample sessions instead.
         if DemoMode.isOn { demoSample(); return }
+        if isClaude { claude.start(); return }
         state = .connecting
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
@@ -296,6 +324,7 @@ final class OpenCodeClient: ObservableObject {
 
     /// Close the connection without retrying (server stopped, or Code tab turned off).
     func disconnect(_ why: String) {
+        claude.stop()
         stream?.cancel(); stream = nil
         base = nil
         busy = []; activity = [:]; busySince = [:]
@@ -382,6 +411,7 @@ final class OpenCodeClient: ObservableObject {
     // MARK: - Loading
 
     func loadSessions() {
+        if isClaude { claude.loadSessions(); return }
         let dir = project
         request("GET", "api/session", query: ["limit": "50", "directory": dir, "parentID": "null", "archived": "false"]) { [weak self] j in
             guard let self, self.project == dir else { return }
@@ -409,9 +439,15 @@ final class OpenCodeClient: ObservableObject {
     }
 
     /// Recent project folders: from OpenCode's project list plus the current one.
-    @Published private(set) var projects: [String] = []
+    @Published var projects: [String] = []
 
     func loadProjects() {
+        if isClaude {
+            // Projects Claude Code has worked in (its folder names can't be turned back into paths,
+            // so offer the recent OpenCode / Rynamic ones plus the current folder).
+            if !projects.contains(project) { projects.insert(project, at: 0) }
+            return
+        }
         request("GET", "api/project") { [weak self] j in
             guard let self else { return }
             var list = Self.dataArray(j)
@@ -427,6 +463,7 @@ final class OpenCodeClient: ObservableObject {
     }
 
     func loadModels() {
+        if isClaude { models = ClaudeCodeBackend.models; return }
         request("GET", "api/model") { [weak self] j in
             let list = Self.dataArray(j).compactMap { m -> Model? in
                 guard let id = (m["modelID"] as? String) ?? (m["id"] as? String), let p = m["providerID"] as? String,
@@ -442,6 +479,7 @@ final class OpenCodeClient: ObservableObject {
     }
 
     func loadAgents() {
+        if isClaude { agents = ClaudeCodeBackend.loadAgents(project: project); return }
         request("GET", "api/agent") { [weak self] j in
             let list = Self.dataArray(j).compactMap { a -> Agent? in
                 guard let id = a["id"] as? String, (a["hidden"] as? Bool) != true,
@@ -462,6 +500,7 @@ final class OpenCodeClient: ObservableObject {
     }
 
     func setAgent(_ a: Agent) {
+        if isClaude { claude.setAgent(a); return }
         UserDefaults.standard.set(a.id, forKey: "ocLastAgent")
         objectWillChange.send()
         guard let sid = currentID else { return }
@@ -472,6 +511,7 @@ final class OpenCodeClient: ObservableObject {
     /// Compact now. The server queues it ahead of the next model call; the transcript shows
     /// a "compact" row (from the session.compaction.* events) until the summary is in.
     func compact() {
+        if isClaude { claude.send(text: "/compact", files: []); return }
         guard let sid = currentID else { return }
         compactPending = true
         items.append(.tool(id: "local-compact-\(UUID().uuidString)", name: "compact", summary: "Summarizing older messages…",
@@ -510,6 +550,8 @@ final class OpenCodeClient: ObservableObject {
             if !args.isEmpty, let a = agents.first(where: { $0.id.lowercased() == args.lowercased() || $0.name.lowercased() == args.lowercased() }) {
                 setAgent(a)
             } else { picker = .agent }
+        case "undo" where isClaude, "redo" where isClaude, "web" where isClaude, "window" where isClaude:
+            items.append(.error(id: UUID().uuidString, text: "/\(name) works with OpenCode only"))
         case "undo": undoLast()
         case "redo": redo()
         case "compact": compact()
@@ -524,6 +566,8 @@ final class OpenCodeClient: ObservableObject {
         case "web", "window": openWeb()
         case "delete": if let sid = currentID { deleteSession(sid) }
         default:
+            // Claude Code runs its own slash commands (custom ones, skills, /clear…) from the prompt.
+            if isClaude { claude.send(text: text, files: []); return }
             guard commands.contains(where: { $0.name == name }) else {
                 items.append(.error(id: UUID().uuidString, text: "Unknown command /\(name)")); return
             }
@@ -655,6 +699,7 @@ final class OpenCodeClient: ObservableObject {
 
     func loadMessages() {
         guard let sid = currentID else { return }
+        if isClaude { claude.loadMessages(sid); return }
         request("GET", "api/session/\(sid)/message", query: ["limit": "80"]) { [weak self] j in
             guard let self, self.currentID == sid else { return }
             let msgs = Self.dataArray(j).sorted {
@@ -757,6 +802,7 @@ final class OpenCodeClient: ObservableObject {
         if files.isEmpty, text.hasPrefix("/") && !text.hasPrefix("//") { runSlash(text); return }
         draft = ""
         attachments = []
+        if isClaude { claude.send(text: text, files: files); return }
         let post: (String) -> Void = { [weak self] sid in
             guard let self else { return }
             let localID = "local-\(UUID().uuidString)"
@@ -800,6 +846,7 @@ final class OpenCodeClient: ObservableObject {
     }
 
     func newSession(done: ((String?) -> Void)? = nil) {
+        if isClaude { done?(claude.newSession()); return }
         var body: [String: Any] = ["location": ["directory": project]]
         if let a = UserDefaults.standard.string(forKey: "ocLastAgent") { body["agent"] = a }
         if let m = lastModel { body["model"] = ["id": m.modelID, "providerID": m.providerID] }
@@ -824,6 +871,12 @@ final class OpenCodeClient: ObservableObject {
     }
 
     func deleteSession(_ id: String) {
+        if isClaude {
+            let wasCurrent = id == currentID
+            claude.deleteSession(id)
+            if wasCurrent { if let next = sessions.first { currentID = next.id } else { startDraft() } }
+            return
+        }
         let wasCurrent = id == currentID
         sessions.removeAll { $0.id == id }
         request("DELETE", "api/session/\(id)") { [weak self] _ in self?.loadSessions() }
@@ -833,6 +886,12 @@ final class OpenCodeClient: ObservableObject {
     }
 
     func loadContext() {
+        if isClaude {
+            // From the session file's last model call, and from each turn after that.
+            // (Opening a session reads the file already; only read again if that hasn't landed.)
+            if let sid = currentID { if context == nil { claude.loadMessages(sid) } } else { claude.setContext(nil) }
+            return
+        }
         guard let sid = currentID else { return }
         request("GET", "api/experimental/session/\(sid)/context/usage") { [weak self] j in
             guard let self, self.currentID == sid, let d = (j as? [String: Any])?["data"] as? [String: Any] else { return }
@@ -861,6 +920,7 @@ final class OpenCodeClient: ObservableObject {
     /// web app takes it as `?auth_token=` on any route; its session route is
     /// `/server/<base64url(server origin)>/session/<id>`.
     func openWeb() {
+        if isClaude { return }
         guard let base else { return }
         let sid = currentID
         request("POST", "api/pair", body: [String: Any]()) { [weak self] j in
@@ -902,6 +962,7 @@ final class OpenCodeClient: ObservableObject {
     /// Undo this user message and everything after it (also restores the files), like /undo in the TUI.
     /// Its text goes back into the prompt field so it can be edited and sent again.
     func revert(to messageID: String, text: String) {
+        if isClaude { return }
         guard let sid = currentID, messageID.hasPrefix("msg_") else { return }
         request("POST", "api/session/\(sid)/revert/stage", body: ["messageID": messageID, "files": true]) { [weak self] j in
             guard let self, j != nil else { return }
@@ -921,16 +982,19 @@ final class OpenCodeClient: ObservableObject {
     }
 
     func interrupt() {
+        if isClaude { claude.interrupt(); return }
         guard let sid = currentID else { return }
         request("POST", "api/session/\(sid)/interrupt")
     }
 
     func reply(_ p: Permission, _ decision: String) {
+        if isClaude { claude.reply(p, decision); return }
         permissions.removeAll { $0.id == p.id }
         request("POST", "api/session/\(p.sessionID)/permission/\(p.id)/reply", body: ["decision": decision])
     }
 
     func setModel(_ m: Model) {
+        if isClaude { claude.setModel(m); return }
         UserDefaults.standard.set(m.id, forKey: "ocLastModel")
         objectWillChange.send()
         guard let sid = currentID else { return }

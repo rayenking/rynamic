@@ -35,6 +35,7 @@ struct IslandSettingsView: View {
     @AppStorage("laGame") private var laGame = true
     @AppStorage("laOpenCode") private var laOpenCode = true
     @AppStorage("ocSound") private var ocSound = true
+    @AppStorage("codeAgent") private var codeAgent = "opencode"
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
     @AppStorage("tabCode") private var tabCode = false
     @AppStorage("readBanners") private var readBanners = false
@@ -143,10 +144,16 @@ struct IslandSettingsView: View {
                         line("Volume & brightness icons") { Switch(fg: fg, bg: bg, isOn: $headerControls) }
                     }
             case "code":
-                    card("OpenCode") { OpenCodeSetupCard(fg: fg) }
+                    card("Agent") {
+                        line("Agent") {
+                            Segments(fg: fg, selection: $codeAgent, options: [("OpenCode", "opencode"), ("Claude Code", "claude")])
+                        }
+                    }
+                    if codeAgent != "claude" { card("OpenCode") { OpenCodeSetupCard(fg: fg) } }
                     card("Code tab") {
+                        let canShow = codeAgent == "claude" ? ClaudeCodeBackend.binaryPath != nil : ocSetup.installed
                         line("Show Code tab") { Switch(fg: fg, bg: bg, isOn: $tabCode) }
-                            .disabled(!ocSetup.installed).opacity(ocSetup.installed ? 1 : 0.4)
+                            .disabled(!canShow).opacity(canShow ? 1 : 0.4)
                         Group {
                             line("Activity in idle island") { Switch(fg: fg, bg: bg, isOn: $laOpenCode) }
                             line("Sounds") { Switch(fg: fg, bg: bg, isOn: $ocSound) }
@@ -174,7 +181,7 @@ struct IslandSettingsView: View {
                             }
                         }
                         .disabled(!tabCode).opacity(tabCode ? 1 : 0.4)
-                        if !ocSetup.installed {
+                        if codeAgent != "claude" && !ocSetup.installed {
                             Text("Install OpenCode above to use the Code tab. Without it, Rynamic is just the island.")
                                 .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
                         }
