@@ -274,7 +274,8 @@ final class ClaudeCodeBackend {
             else if stop == nil { t.working = true; t.inTool = false }
             else { t.working = false; t.inTool = false }      // end_turn, max_tokens, refusal…
         case "user":
-            guard d["isMeta"] as? Bool != true else { return }
+            // A compaction summary is written as a user message, but no turn follows it.
+            guard d["isMeta"] as? Bool != true, d["isCompactSummary"] as? Bool != true else { return }
             if let blocks = msg["content"] as? [[String: Any]], blocks.contains(where: { $0["type"] as? String == "tool_result" }) {
                 t.working = true; t.inTool = false
                 return
@@ -284,7 +285,10 @@ final class ClaudeCodeBackend {
             if text.hasPrefix("[Request interrupted") { t.working = false; t.inTool = false }
             else if !text.hasPrefix("<") && !text.isEmpty { t.working = true; t.inTool = false }
         case "system":
-            if d["subtype"] as? String == "turn_duration" { t.working = false; t.inTool = false }
+            switch d["subtype"] as? String {
+            case "turn_duration", "compact_boundary": t.working = false; t.inTool = false
+            default: break
+            }
         default: break
         }
     }
@@ -920,7 +924,7 @@ struct TranscriptParser {
         let msg = d["message"] as? [String: Any] ?? [:]
         switch d["type"] as? String {
         case "user":
-            if d["isMeta"] as? Bool == true { return }
+            if d["isMeta"] as? Bool == true || d["isCompactSummary"] as? Bool == true { return }
             if let blocks = msg["content"] as? [[String: Any]], blocks.contains(where: { $0["type"] as? String == "tool_result" }) {
                 for b in blocks where b["type"] as? String == "tool_result" {
                     guard let id = b["tool_use_id"] as? String else { continue }
