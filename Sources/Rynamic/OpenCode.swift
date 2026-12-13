@@ -193,7 +193,9 @@ final class OpenCodeClient: ObservableObject {
     private var reloadWork: DispatchWorkItem?
     private var started = false
 
-    var enabled: Bool { UserDefaults.standard.bool(forKey: "tabCode") || UserDefaults.standard.bool(forKey: "laOpenCode") }
+    /// The Code tab is opt-in (Settings → Code): with it off, Rynamic never talks to OpenCode.
+    var enabled: Bool { UserDefaults.standard.bool(forKey: "tabCode") && OpenCodeSetup.binaryPath != nil }
+    private var enableWatch: NSObjectProtocol?
     var current: Session? { sessions.first { $0.id == currentID } }
 
     /// Messages shown: everything before a staged revert.
@@ -222,6 +224,15 @@ final class OpenCodeClient: ObservableObject {
     // MARK: - Start / connect
 
     func start() {
+        if enableWatch == nil {
+            // Turning the Code tab on / off in Settings connects or disconnects.
+            enableWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                                 object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                if self.enabled && !self.started { self.start() }
+                else if !self.enabled && self.started { self.started = false; self.disconnect("Code tab is off") }
+            }
+        }
         guard !started, enabled else { return }
         started = true
         currentID = UserDefaults.standard.string(forKey: "ocSession")
@@ -229,6 +240,8 @@ final class OpenCodeClient: ObservableObject {
     }
 
     private func connect() {
+        // Demo mode never talks to the real server: it shows sample sessions instead.
+        if DemoMode.isOn { demoSample(); return }
         state = .connecting
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
@@ -237,13 +250,18 @@ final class OpenCodeClient: ObservableObject {
                 return
             }
             var url = Self.serviceURL()
-            if url == nil {
+            // Start the server unless the user stopped it in Settings.
+            if url == nil && !UserDefaults.standard.bool(forKey: "ocServerOff") {
                 _ = Self.run(["service", "start"])
                 Thread.sleep(forTimeInterval: 1.5)
                 url = Self.serviceURL()
             }
             DispatchQueue.main.async {
-                guard let url else { self.fail("OpenCode server is not running"); return }
+                guard let url else {
+                    self.fail(UserDefaults.standard.bool(forKey: "ocServerOff")
+                              ? "OpenCode server is stopped" : "OpenCode server is not running")
+                    return
+                }
                 self.base = url
                 self.auth = "Basic " + Data("opencode:\(pw)".utf8).base64EncodedString()
                 self.state = .connected
@@ -261,21 +279,32 @@ final class OpenCodeClient: ObservableObject {
         }
     }
 
+    /// Close the connection without retrying (server stopped, or Code tab turned off).
+    func disconnect(_ why: String) {
+        stream?.cancel(); stream = nil
+        base = nil
+        busy = []; activity = [:]; busySince = [:]
+        state = .offline(why)
+        Log.write("opencode: disconnected (\(why))")
+    }
+
     private func fail(_ why: String) {
         state = .offline(why)
         Log.write("opencode: \(why)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-            guard let self, case .offline = self.state else { return }
+            guard let self, self.enabled, !UserDefaults.standard.bool(forKey: "ocServerOff"),
+                  case .offline = self.state else { return }
             self.connect()
         }
     }
 
-    func retry() { connect() }
-
-    private static var binary: String {
-        let p = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".opencode/bin/opencode").path
-        return FileManager.default.isExecutableFile(atPath: p) ? p : "/opt/homebrew/bin/opencode"
+    func retry() {
+        guard enabled else { return }
+        started = true
+        connect()
     }
+
+    private static var binary: String { OpenCodeSetup.binaryPath ?? "/opt/homebrew/bin/opencode" }
 
     private static func run(_ args: [String]) -> String? {
         let p = Process()
@@ -881,6 +910,88 @@ final class OpenCodeClient: ObservableObject {
             ```
             """),
         ]
+    }
+
+    /// Demo mode: a made-up project with sessions, a chat and context usage (no server).
+    func demoSample() {
+        stream?.cancel(); stream = nil
+        base = nil
+        state = .connected
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        projects = ["\(home)/Projects/weather-app", "\(home)/Projects/portfolio", "\(home)/Projects/notes-api"]
+        project = projects[0]
+        let now = Date().timeIntervalSince1970 * 1000
+        models = [Model(modelID: "sonnet", providerID: "anthropic", name: "Claude Sonnet", contextLimit: 200_000),
+                  Model(modelID: "gpt", providerID: "openai", name: "GPT", contextLimit: 200_000)]
+        agents = [Agent(id: "build", name: "build", description: "Writes and edits code"),
+                  Agent(id: "plan", name: "plan", description: "Plans without editing")]
+        sessions = [
+            Session(id: "ses_demo1", title: "Add a dark mode toggle", directory: project, updated: now - 60_000,
+                    model: "sonnet", provider: "anthropic", agent: "build"),
+            Session(id: "ses_demo2", title: "Fix the hourly forecast chart", directory: project, updated: now - 3_600_000,
+                    model: "sonnet", provider: "anthropic", agent: "build"),
+            Session(id: "ses_demo3", title: "Write tests for the API client", directory: project, updated: now - 86_400_000,
+                    model: "sonnet", provider: "anthropic", agent: "build"),
+        ]
+        currentID = "ses_demo1"
+        drafting = false
+        items = [
+            .user(id: "msg_demo0", text: "Where do we keep the theme colors?"),
+            .tool(id: "t0", name: "grep", summary: "\"Color(\" src/", status: "completed", added: 0, removed: 0, diff: []),
+            .text(id: "a0", text: "They're in `src/theme/Colors.swift`: one `Palette` with **light** and **dark** values."),
+        ]
+        var u = ContextUsage()
+        u.used = 38_400; u.limit = 200_000; u.total = 38_400; u.compactions = 0
+        u.buckets = [.init(id: "files", tokens: 14_200, count: 6), .init(id: "chat", tokens: 9_800, count: 8),
+                     .init(id: "baseline", tokens: 6_100, count: 1), .init(id: "shell", tokens: 4_300, count: 3),
+                     .init(id: "agents", tokens: 2_600, count: 2), .init(id: "mcp", tokens: 1_400, count: 1)]
+        u.cacheRead = 31_000; u.lastInput = 2_300
+        context = u
+    }
+
+    /// Demo mode: send the draft and play a short agent turn (think, read, edit, answer).
+    func demoRun() {
+        let text = draft.isEmpty ? "Add a dark mode toggle to the settings page" : draft
+        draft = ""
+        let sid = currentID ?? "ses_demo1"
+        items.append(.user(id: "msg_demo\(items.count)", text: text))
+        busy.insert(sid); activity[sid] = "thinking"; busySince[sid] = Date()
+        ActivityCenter.shared.openCodeChanged()
+        let answer = """
+        Done: **Settings → Appearance** now has a *Dark mode* toggle.
+
+        ```swift
+        Toggle("Dark mode", isOn: $darkMode)
+            .onChange(of: darkMode) { _, on in
+                Theme.apply(on ? .dark : .light)
+            }
+        ```
+        """
+        let steps: [(Double, () -> Void)] = [
+            (1.3, { self.activity[sid] = "read SettingsView.swift"
+                    self.items.append(.tool(id: "d1", name: "read", summary: "src/SettingsView.swift", status: "completed",
+                                            added: 0, removed: 0, diff: [])) }),
+            (2.6, { self.activity[sid] = "edit SettingsView.swift"
+                    self.items.append(.tool(id: "d2", name: "edit", summary: "src/SettingsView.swift", status: "completed",
+                                            added: 4, removed: 1, diff: [
+                                                "@@ -12,3 +12,6 @@",
+                                                " Section(\"Appearance\") {",
+                                                "-    Text(\"Theme\")",
+                                                "+    Toggle(\"Dark mode\", isOn: $darkMode)",
+                                                "+        .onChange(of: darkMode) { _, on in",
+                                                "+            Theme.apply(on ? .dark : .light)",
+                                                "+        }",
+                                            ])) }),
+            (4.0, { self.activity[sid] = "writing" }),
+            (5.2, {
+                self.items.append(.text(id: "d3", text: answer))
+                self.busy.remove(sid); self.activity[sid] = nil; self.busySince[sid] = nil
+                self.context?.used = 41_900
+                ActivityCenter.shared.openCodeChanged()
+                Self.play("done")
+            }),
+        ]
+        for (t, f) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
     }
 
     /// Demo mode: pretend a session is working on `label` (nil = stop).

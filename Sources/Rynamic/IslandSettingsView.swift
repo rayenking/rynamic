@@ -34,7 +34,7 @@ struct IslandSettingsView: View {
     @AppStorage("laOpenCode") private var laOpenCode = true
     @AppStorage("ocSound") private var ocSound = true
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
-    @AppStorage("tabCode") private var tabCode = true
+    @AppStorage("tabCode") private var tabCode = false
     @AppStorage("readBanners") private var readBanners = false
     @AppStorage("hideNativeBanner") private var hideNativeBanner = false
     @AppStorage("hideInFullscreen") private var hideInFullscreen = false
@@ -53,11 +53,12 @@ struct IslandSettingsView: View {
     @AppStorage("tabShelf") private var tabShelf = true
     @AppStorage("tabMenu") private var tabMenu = true
     @AppStorage("headerControls") private var headerControls = true
+    @ObservedObject private var ocSetup = OpenCodeSetup.shared
 
     private static let presets = ["#1C1C1E", "#F5F5F7", "#5E5CE6", "#0A84FF", "#30D158", "#FF9F0A", "#FF375F"]
 
     /// Settings pages, picked from the bar at the top (no long scrolling).
-    private static let pages: [(String, String)] = [("Style", "style"), ("Size", "size"), ("Idle", "idle"), ("Icons", "icons"), ("Alerts", "notifs"), ("Live", "live"), ("More", "more")]
+    private static let pages: [(String, String)] = [("Style", "style"), ("Size", "size"), ("Idle", "idle"), ("Icons", "icons"), ("Alerts", "notifs"), ("Live", "live"), ("Code", "code"), ("More", "more")]
     @AppStorage("islandSettingsPage") private var page = "style"
 
     var body: some View {
@@ -126,8 +127,18 @@ struct IslandSettingsView: View {
                         line("Shelf (files)") { Switch(fg: fg, bg: bg, isOn: $tabShelf) }
                         line("Calendar") { Switch(fg: fg, bg: bg, isOn: $homeCalendar) }
                         line("Camera mirror") { Switch(fg: fg, bg: bg, isOn: $homeMirror) }
-                        line("Code (OpenCode)") { Switch(fg: fg, bg: bg, isOn: $tabCode) }
-                        line("Code theme") {
+                        line("Menu") { Switch(fg: fg, bg: bg, isOn: $tabMenu) }
+                        line("Volume & brightness icons") { Switch(fg: fg, bg: bg, isOn: $headerControls) }
+                    }
+            case "code":
+                    card("OpenCode") { OpenCodeSetupCard(fg: fg) }
+                    card("Code tab") {
+                        line("Show Code tab") { Switch(fg: fg, bg: bg, isOn: $tabCode) }
+                            .disabled(!ocSetup.installed).opacity(ocSetup.installed ? 1 : 0.4)
+                        Group {
+                            line("Activity in idle island") { Switch(fg: fg, bg: bg, isOn: $laOpenCode) }
+                            line("Sounds") { Switch(fg: fg, bg: bg, isOn: $ocSound) }
+                            line("Code theme") {
                             Menu {
                                 ForEach(CodeTheme.all) { t in
                                     Button { codeTheme = t.id } label: {
@@ -143,9 +154,13 @@ struct IslandSettingsView: View {
                                 .foregroundStyle(fg.opacity(0.85))
                             }
                             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            }
                         }
-                        line("Menu") { Switch(fg: fg, bg: bg, isOn: $tabMenu) }
-                        line("Volume & brightness icons") { Switch(fg: fg, bg: bg, isOn: $headerControls) }
+                        .disabled(!tabCode).opacity(tabCode ? 1 : 0.4)
+                        if !ocSetup.installed {
+                            Text("Install OpenCode above to use the Code tab. Without it, Rynamic is just the island.")
+                                .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
+                        }
                     }
             case "notifs":
                     card("Notifications") {
@@ -179,8 +194,6 @@ struct IslandSettingsView: View {
                             line("Caps Lock") { Switch(fg: fg, bg: bg, isOn: $laCapsLock) }
                             line("Game Mode") { Switch(fg: fg, bg: bg, isOn: $laGame) }
                             line("Unlocked") { Switch(fg: fg, bg: bg, isOn: $laUnlock) }
-                            line("OpenCode") { Switch(fg: fg, bg: bg, isOn: $laOpenCode) }
-                            line("OpenCode sounds") { Switch(fg: fg, bg: bg, isOn: $ocSound) }
                         }
                     }
             case "more":

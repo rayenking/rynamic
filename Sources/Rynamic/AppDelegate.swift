@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "laGame": true,
             "laOpenCode": true,
             "ocSound": true,
-            "tabCode": true,
+            "tabCode": false,
             "nowPlaying": true,
             "nowPlayingPill": true,
             "hudEnabled": true,

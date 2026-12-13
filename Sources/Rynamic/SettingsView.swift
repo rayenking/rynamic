@@ -252,7 +252,8 @@ private struct IslandTab: View {
     @AppStorage("laOpenCode") private var laOpenCode = true
     @AppStorage("ocSound") private var ocSound = true
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
-    @AppStorage("tabCode") private var tabCode = true
+    @AppStorage("tabCode") private var tabCode = false
+    @ObservedObject private var ocSetup = OpenCodeSetup.shared
 
     var body: some View {
         Form {
@@ -308,7 +309,6 @@ private struct IslandTab: View {
                 Toggle("Shelf (files)", isOn: $tabShelf)
                 Toggle("Calendar", isOn: $homeCalendar)
                 Toggle("Camera mirror", isOn: $homeMirror)
-                Toggle("Code (OpenCode)", isOn: $tabCode)
                 Toggle("Menu", isOn: $tabMenu)
                 Toggle("Volume & brightness icons", isOn: $headerControls)
             } header: {
@@ -331,14 +331,25 @@ private struct IslandTab: View {
                 Toggle("Caps Lock", isOn: $laCapsLock)
                 Toggle("Game opened (Game Mode)", isOn: $laGame)
                 Toggle("Screen unlocked", isOn: $laUnlock)
-                Toggle("OpenCode agent working / needs permission", isOn: $laOpenCode)
-                Toggle("Play a sound when OpenCode finishes or needs you", isOn: $ocSound)
-                Picker("OpenCode code theme", selection: $codeTheme) {
-                    ForEach(CodeTheme.all) { t in Text(t.name).tag(t.id) }
-                }
                 Toggle("Volume & brightness HUD", isOn: $hudEnabled)
                 Toggle("Replace the macOS HUD (needs Accessibility)", isOn: $hudReplaceSystem)
                     .disabled(!hudEnabled).padding(.leading, 16)
+            }
+            Section {
+                OpenCodeSetupCard(fg: .primary)
+                Toggle("Show the Code tab", isOn: $tabCode).disabled(!ocSetup.installed)
+                Group {
+                    Toggle("Show OpenCode activity in the idle island", isOn: $laOpenCode)
+                    Toggle("Play a sound when OpenCode finishes or needs you", isOn: $ocSound)
+                    Picker("Code theme", selection: $codeTheme) {
+                        ForEach(CodeTheme.all) { t in Text(t.name).tag(t.id) }
+                    }
+                }
+                .disabled(!tabCode)
+            } header: {
+                Text("Code (OpenCode)")
+            } footer: {
+                Text("Optional. The Code tab chats with the OpenCode coding agent running on this Mac. While it's off, Rynamic never starts or talks to OpenCode.")
             }
             Section("Menu") {
                 Picker("Screenshot", selection: $screenshotMode) {

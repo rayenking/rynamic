@@ -459,7 +459,33 @@ struct ActivityPill: View {
     private var k: CGFloat { big ? 1.55 : 1 }
     private let orange = Color(hex: "#FF9F0A")
 
+    /// Which activity is showing. A new one replaces the old: the old content leaves quickly
+    /// before the new one fades in, so two activities never overlap mid-change.
+    private var kind: String {
+        if center.hud != nil { return "hud" }
+        if let f = center.flash { return "flash-\(f.id)" }
+        if center.openCodeAttention { return "oc" }
+        if center.recordingStart != nil { return "rec" }
+        if center.timerActive { return "timer" }
+        if center.openCodeBusy { return "oc" }
+        if center.musicActive { return "music" }
+        return "none"
+    }
+
+    static let swap: AnyTransition = .asymmetric(
+        insertion: .opacity.combined(with: .scale(scale: 0.92)).animation(.easeOut(duration: 0.2).delay(0.1)),
+        removal: .opacity.combined(with: .scale(scale: 0.9)).animation(.easeIn(duration: 0.08)))
+
     var body: some View {
+        ZStack {
+            content.id(kind).transition(Self.swap)
+        }
+        .font(.system(size: 11 * k, weight: .semibold)).monospacedDigit()
+        .foregroundStyle(fg)
+        .clipped()
+    }
+
+    @ViewBuilder private var content: some View {
         Group {
             if let h = center.hud {
                 HUDBar(fg: fg, hud: h, big: big)
@@ -521,9 +547,6 @@ struct ActivityPill: View {
                 .id(np.title)
             }
         }
-        .font(.system(size: 11 * k, weight: .semibold)).monospacedDigit()
-        .foregroundStyle(fg)
-        .transition(.opacity)
     }
 }
 

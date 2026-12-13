@@ -802,7 +802,12 @@ struct CodeTabView: View {
                     Image(systemName: "bolt.horizontal.circle").foregroundStyle(fg.opacity(0.5))
                     Text(why).font(.system(size: 12)).foregroundStyle(fg.opacity(0.7))
                     Spacer()
-                    Button("Retry") { oc.retry() }.buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold))
+                    if UserDefaults.standard.bool(forKey: "ocServerOff") {
+                        Button("Start server") { OpenCodeSetup.shared.start() }
+                            .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold))
+                    } else {
+                        Button("Retry") { oc.retry() }.buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold))
+                    }
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 12).fill(fg.opacity(0.06)))

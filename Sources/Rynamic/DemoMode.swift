@@ -42,7 +42,7 @@ enum DemoMode {
     /// A plain dark window behind the island (covers the menu bar and other apps) for clean recordings.
     private static var backdrop: NSWindow?
 
-    private static func setBackdrop(_ on: Bool) {
+    private static func setBackdrop(_ on: Bool, key: Bool = false) {
         backdrop?.orderOut(nil)
         backdrop = nil
         guard on, let screen = NSScreen.main,
@@ -54,8 +54,9 @@ enum DemoMode {
         w.ignoresMouseEvents = true
         w.collectionBehavior = [.canJoinAllSpaces, .stationary]
         let g = CAGradientLayer()
-        g.colors = [NSColor(calibratedRed: 0.07, green: 0.07, blue: 0.11, alpha: 1).cgColor,
-                    NSColor(calibratedRed: 0.13, green: 0.12, blue: 0.22, alpha: 1).cgColor]
+        g.colors = key ? [NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1).cgColor, NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1).cgColor]
+            : [NSColor(calibratedRed: 0.07, green: 0.07, blue: 0.11, alpha: 1).cgColor,
+               NSColor(calibratedRed: 0.13, green: 0.12, blue: 0.22, alpha: 1).cgColor]
         g.startPoint = CGPoint(x: 0.5, y: 1)
         g.endPoint = CGPoint(x: 0.5, y: 0)
         let v = NSView()
@@ -115,7 +116,9 @@ enum DemoMode {
         case "volume":
             ActivityCenter.shared.showHUD(.init(kind: .volume, value: 0.6, muted: false))
         case "backdrop":
-            setBackdrop(parts.dropFirst().first == "on")
+            // backdrop:on (dark), backdrop:key (solid magenta, to key out for compositing), backdrop:off
+            let arg = parts.dropFirst().first ?? "off"
+            setBackdrop(arg != "off", key: arg == "key")
         case "record":
             // record:<path>:<seconds>:<width>:<height> -> screen video of the top center.
             guard parts.count >= 5, let secs = Int(parts[2]), let w = Double(parts[3]), let h = Double(parts[4]),
@@ -146,6 +149,16 @@ enum DemoMode {
             UserDefaults.standard.set(parts.count > 1 ? parts[1] : "rynamic", forKey: "codeTheme")
         case "ocfolder":
             DispatchQueue.main.async { OpenCodeClient.shared.chooseProject() }
+        case "spage":
+            UserDefaults.standard.set(parts.count > 1 ? parts[1] : "style", forKey: "islandSettingsPage")
+        case "ocsetup":
+            // ocsetup:missing|stopped|off|<percent>
+            OpenCodeSetup.shared.demo(parts.count > 1 ? parts[1] : "off")
+        case "ocsample":
+            UserDefaults.standard.set(true, forKey: "tabCode")
+            OpenCodeClient.shared.demoSample()
+        case "ocrun":
+            OpenCodeClient.shared.demoRun()
         case "ocnew":
             OpenCodeClient.shared.startDraft()
         case "ocpick":

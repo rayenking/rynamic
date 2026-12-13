@@ -7,7 +7,7 @@
 <p align="center">
   <img src="docs/demo.gif" width="800" alt="Rynamic demo">
   <br>
-  <sub><a href="docs/demo.mp4">Watch the full-quality video (MP4)</a></sub>
+  <sub><a href="docs/demo.mp4">Watch the video (MP4)</a> · <a href="docs/demo-short.mp4">vertical version</a></sub>
 </p>
 
 Rynamic shows notifications from every app in a small island at the top center of the
@@ -85,8 +85,14 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 
 ### Code tab (OpenCode)
 
-The Code tab is a small client for the [OpenCode](https://opencode.ai) background service
-running on your Mac (`opencode service`). Rynamic finds it with `opencode service status`
+The Code tab is optional and off by default: if you only want the island, Rynamic never
+starts or talks to OpenCode. Turn it on in **Settings → Code**, where you can also:
+
+- install OpenCode with its official installer (`opencode.ai/v2/install`), with a
+  progress bar while it downloads;
+- start and stop the OpenCode server (`opencode service`).
+
+The tab is a small client for that server. Rynamic finds it with `opencode service status`
 and signs in with the password in `~/.config/opencode/service.json`.
 
 - Chat with streaming replies, Markdown, tool calls with diffs, and code blocks you can
@@ -134,8 +140,8 @@ required, Instant mode).
 
 - macOS 14 or later (developed on macOS 26)
 - Xcode Command Line Tools (Swift 5.9+)
-- For the Code tab: [OpenCode](https://opencode.ai) with its background service running
-  (optional)
+- For the optional Code tab: [OpenCode](https://opencode.ai) (it can be installed from
+  Settings → Code)
 
 Rynamic is not notarized, so there is no prebuilt download yet: build it from source as
 shown below.
@@ -225,8 +231,18 @@ Diagnostic log: `~/Library/Logs/Rynamic.log`.
 
 ## Demo mode
 
-The screenshots and the video are made from the real app in **demo mode**, which ignores
-real notifications and shows sample ones:
+The screenshots and the island in the video are recorded from the real app in **demo mode**,
+which ignores real notifications and shows sample ones. In the video, the MacBook, its desktop
+and the browser window are drawn around that recording ([`docs/video`](docs/video), Remotion).
+
+```sh
+open -a Rynamic --args --demo
+```
+
+For the video, `backdrop:key` puts a solid magenta backdrop behind the island so the
+recording can be keyed out and placed on the drawn screen.
+
+To start demo mode:
 
 ```sh
 open -a Rynamic --args --demo

@@ -340,7 +340,7 @@ struct NotchView: View {
     @AppStorage("tabMenu") private var showMenuTab = true
     @AppStorage("headerControls") private var showHeaderControls = true
     @AppStorage("homeMirror") private var showMirrorTab = true
-    @AppStorage("tabCode") private var showCodeTab = true
+    @AppStorage("tabCode") private var showCodeTab = false
     @AppStorage("codeWidth") private var codeWidth = Double(NotchMetrics.codeWidth)
     @AppStorage("codeHeight") private var codeHeight = NotchMetrics.codeHeight
     @State private var resizeStart: CGSize?
