@@ -387,7 +387,7 @@ struct NotchView: View {
         switch model.mode {
         case .idle:
             guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width + hoverGrowth * 2 }
-            let want: CGFloat = activity.hud != nil ? 240 : activity.flash != nil ? 280
+            let want: CGFloat = activity.hud != nil ? 240 : activity.flash != nil ? flashPillWidth
                 : activity.openCodeAttention ? 280
                 : activity.recordingStart != nil ? 220 : activity.timerActive ? 170
                 : activity.openCodeBusy ? openCodePillWidth : 200
@@ -401,6 +401,17 @@ struct NotchView: View {
             return model.tab == .notifs && model.history.isEmpty && !hasCard
                 ? NotchMetrics.emptyHistoryWidth : NotchMetrics.detailWidth
         }
+    }
+
+    /// Short status flashes (Caps Lock, Focus, AirPods…) hug their text instead of a fixed width.
+    private var flashPillWidth: CGFloat {
+        guard let f = activity.flash else { return 200 }
+        let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        func w(_ t: String) -> CGFloat { t.isEmpty ? 0 : ceil((t as NSString).size(withAttributes: [.font: font]).width) }
+        let pad = floating ? idleHeight / 2 : 11
+        // icon + gap + title + gap before the right side + ring + detail
+        let right = (f.ring != nil ? 13 + 7 : 0) + w(f.detail) + (f.detailSymbol != nil ? 14 : 0)
+        return min(300, max(150, pad * 2 + 14 + 7 + w(f.title) + 18 + right))
     }
 
     /// Busy OpenCode pill hugs its label instead of a fixed width.
@@ -421,6 +432,11 @@ struct NotchView: View {
             && NotchMetrics.sideCardFits(islandWidth: width)
     }
 
+    private var sideCardRect: CGRect {
+        let r = model.islandRect
+        return CGRect(x: r.maxX + 12, y: r.minY, width: NotchMetrics.sideCardWidth, height: 430)
+    }
+
     private var contextCard: some View {
         OCContextView(fg: fg) { withAnimation(Self.morph) { openCode.picker = nil } }
             .padding(16)
@@ -428,11 +444,11 @@ struct NotchView: View {
             .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(bg))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(fg.opacity(0.08)))
             .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
-            .background(GeometryReader { g in
-                Color.clear
-                    .onAppear { model.sideRect = g.frame(in: .global) }
-                    .onChange(of: g.frame(in: .global)) { _, r in model.sideRect = r }
-            })
+            // Where the card shows, for mouse hit-testing: right of the island, 12 pt apart.
+            // Worked out from the island's frame, because .offset only moves the drawing and a
+            // GeometryReader inside it still reports the unshifted frame.
+            .onAppear { model.sideRect = sideCardRect }
+            .onChange(of: model.islandRect) { _, _ in model.sideRect = sideCardRect }
             .onDisappear { model.sideRect = .zero }
     }
 

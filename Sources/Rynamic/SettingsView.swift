@@ -16,6 +16,8 @@ struct SettingsView: View {
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
             IslandTab(onTest: onTest)
                 .tabItem { Label("Island", systemImage: "capsule") }
+            AboutTab()
+                .tabItem { Label("About", systemImage: "info.circle") }
         }
         .frame(width: 560, height: 560)
     }
@@ -490,6 +492,62 @@ private struct AgentAvatarRow: View {
                 Button("Remove") { avatar.remove() }
             }
             Button(avatar.image == nil ? "Choose…" : "Change…") { avatar.choose() }
+        }
+    }
+}
+
+// MARK: - About
+
+private struct AboutTab: View {
+    private static let repo = URL(string: "https://github.com/rayenking/rynamic")!
+    private var version: String {
+        let i = Bundle.main.infoDictionary
+        let v = i?["CFBundleShortVersionString"] as? String ?? "dev"
+        let b = i?["CFBundleVersion"] as? String
+        return b.map { "Version \(v) (\($0))" } ?? "Version \(v)"
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer(minLength: 8)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
+            VStack(spacing: 4) {
+                Text("Rynamic").font(.system(size: 26, weight: .bold))
+                Text(version).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Text("A Dynamic Island for your Mac: notifications, live activities, media, quick tools and an OpenCode coding agent in one small island at the top of the screen.")
+                .font(.system(size: 12.5)).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                .frame(maxWidth: 400)
+            HStack(spacing: 10) {
+                Link(destination: Self.repo) { Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right") }
+                Link(destination: Self.repo.appendingPathComponent("issues/new")) {
+                    Label("Report an issue", systemImage: "exclamationmark.bubble")
+                }
+                Link(destination: Self.repo.appendingPathComponent("releases")) { Label("Releases", systemImage: "shippingbox") }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            Divider().frame(maxWidth: 420).padding(.top, 4)
+            VStack(spacing: 6) {
+                Text("ACKNOWLEDGEMENTS").font(.system(size: 10, weight: .semibold)).tracking(0.6).foregroundStyle(.tertiary)
+                credit("OpenCode", "the coding agent behind the Code tab", "https://opencode.ai")
+                credit("mediaremote-adapter", "by Jonas van den Berg and contributors, BSD-3-Clause",
+                       "https://github.com/ungive/mediaremote-adapter")
+            }
+            Spacer(minLength: 8)
+            Text("Free and open source under the MIT License.\nCopyright \u{00A9} 2026 Rynamic contributors.")
+                .font(.system(size: 10.5)).multilineTextAlignment(.center).foregroundStyle(.tertiary)
+            Link("View license", destination: Self.repo.appendingPathComponent("blob/main/LICENSE")).font(.system(size: 10.5))
+                .padding(.bottom, 8)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func credit(_ name: String, _ what: String, _ url: String) -> some View {
+        HStack(spacing: 4) {
+            Link(name, destination: URL(string: url)!).font(.system(size: 11.5, weight: .medium))
+            Text("\u{00B7} " + what).font(.system(size: 11.5)).foregroundStyle(.secondary)
         }
     }
 }

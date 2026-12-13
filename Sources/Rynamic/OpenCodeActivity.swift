@@ -24,6 +24,7 @@ enum OCActivity {
         let rest = parts.count > 1 ? " " + parts[1] : ""
         switch parts.first?.lowercased() ?? "" {
         case "thinking": return "Thinking"
+        case "compacting": return "Compacting context"
         case "writing": return "Writing"
         case "read": return "Reading" + rest
         case "grep", "glob", "find", "search", "codesearch": return "Searching" + rest

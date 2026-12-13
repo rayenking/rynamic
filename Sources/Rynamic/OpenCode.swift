@@ -118,6 +118,8 @@ final class OpenCodeClient: ObservableObject {
         }
     }
     @Published var draft = ""
+    /// A compaction was asked for and hasn't finished yet.
+    @Published var compactPending = false
     /// Files and images attached to the next prompt.
     @Published var attachments: [Attachment] = []
     /// Attachments sent with each user message, by item id, so they can be looked at again.
@@ -467,9 +469,21 @@ final class OpenCodeClient: ObservableObject {
         request("POST", "api/session/\(sid)/agent", body: ["agent": a.id])
     }
 
+    /// Compact now. The server queues it ahead of the next model call; the transcript shows
+    /// a "compact" row (from the session.compaction.* events) until the summary is in.
     func compact() {
         guard let sid = currentID else { return }
-        request("POST", "api/session/\(sid)/compact", body: [String: Any]())
+        compactPending = true
+        items.append(.tool(id: "local-compact-\(UUID().uuidString)", name: "compact", summary: "Summarizing older messages…",
+                           status: "running", added: 0, removed: 0, diff: []))
+        request("POST", "api/session/\(sid)/compact", body: [String: Any]()) { [weak self] j in
+            guard let self else { return }
+            if j == nil {
+                self.compactPending = false
+                self.items.append(.error(id: UUID().uuidString, text: "Could not compact the session"))
+            }
+            self.scheduleReload()
+        }
     }
 
     /// /undo: revert the last user message still shown.
@@ -665,6 +679,15 @@ final class OpenCodeClient: ObservableObject {
             let t = (m["text"] as? String) ?? ""
             let hasFiles = !((m["files"] as? [Any]) ?? []).isEmpty
             return t.isEmpty && !hasFiles ? [] : [.user(id: mid, text: t)]
+        case "compaction":
+            // A summary of older history: shown as a tool row ("compact"), with its summary as the detail.
+            let st = (m["status"] as? String) ?? "completed"
+            let status = st == "failed" ? "error" : st == "running" || st == "pending" ? "running" : "completed"
+            let label = status == "running" ? "Summarizing older messages…"
+                : status == "error" ? "Could not compact the session" : "Older messages summarized"
+            let summary = ((m["summary"] as? String) ?? "").components(separatedBy: "\n").filter { !$0.isEmpty }
+            return [.tool(id: mid, name: "compact", summary: label, status: status, added: 0, removed: 0,
+                          diff: summary.prefix(12).map { "  " + $0 })]
         case "assistant":
             var out: [Item] = []
             for (i, c) in ((m["content"] as? [[String: Any]]) ?? []).enumerated() {
@@ -1149,6 +1172,13 @@ final class OpenCodeClient: ObservableObject {
                 activity[sid] = s.isEmpty ? name : "\(name) \(s)"
             }
             if isCurrent { scheduleReload() }
+        case "session.compaction.started":
+            if let sid { activity[sid] = "compacting" }
+            if isCurrent { scheduleReload() }
+        case "session.compaction.ended", "session.compaction.failed":
+            if let sid, activity[sid] == "compacting" { activity[sid] = nil }
+            compactPending = false
+            if isCurrent { scheduleReload(); loadContext() }
         case "session.reasoning.started":
             if let sid { activity[sid] = "thinking" }
         case "session.text.started":

@@ -15,6 +15,10 @@ final class ActivityCenter: ObservableObject {
         let title: String
         let detail: String
         var ring: Double? = nil
+        /// A symbol on the right instead of the detail text (Caps Lock's padlock).
+        var detailSymbol: String? = nil
+        /// Animate the right symbol from this one (the padlock closing or opening).
+        var detailFrom: String? = nil
     }
 
     // Timer
@@ -245,7 +249,9 @@ final class ActivityCenter: ObservableObject {
             self.lastCaps = on
             guard self.d.bool(forKey: "laCapsLock") else { return }
             self.show(Flash(symbol: on ? "capslock.fill" : "capslock", color: on ? Color(hex: "#30D158") : .primary,
-                            title: "Caps Lock", detail: on ? "On" : "Off"), seconds: 1.4)
+                            title: "Caps Lock", detail: "",
+                            detailSymbol: on ? "lock.fill" : "lock.open.fill",
+                            detailFrom: on ? "lock.open.fill" : "lock.fill"), seconds: 1.4)
         }
 
         // A game came to the front (macOS turns on Game Mode for games in full screen).
@@ -490,14 +496,7 @@ struct ActivityPill: View {
             if let h = center.hud {
                 HUDBar(fg: fg, hud: h, big: big)
             } else if let f = center.flash {
-                HStack(spacing: 7 * k) {
-                    Image(systemName: f.symbol).foregroundStyle(f.color == .primary ? fg : f.color)
-                    Text(f.title).lineLimit(1)
-                    Spacer(minLength: 6)
-                    if let r = f.ring { Ring(value: r, color: f.color, width: 2 * k).frame(width: 13 * k, height: 13 * k) }
-                    if !f.detail.isEmpty { Text(f.detail).foregroundStyle(f.color == .primary ? fg : f.color) }
-                }
-                .id(f.id)
+                FlashContent(flash: f, fg: fg, k: k).id(f.id)
             } else if center.openCodeAttention {
                 OCPillContent(fg: fg, k: k)
             } else if let start = center.recordingStart {
@@ -618,6 +617,60 @@ struct Ring: View {
             Circle().stroke(color.opacity(0.25), lineWidth: width)
             Circle().trim(from: 0, to: value).stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+        }
+    }
+}
+
+/// A short status flash (Caps Lock, Focus, charging…): the icon pops in with a bounce,
+/// the title slides in, then the state on the right; colors follow the island's theme.
+private struct FlashContent: View {
+    let flash: ActivityCenter.Flash
+    let fg: Color
+    let k: CGFloat
+    @State private var shown = false
+    @State private var bounce = 0
+    @State private var detailIcon: String?
+    @AppStorage(IslandColors.modeKey) private var colorMode = "reverse"
+
+    private var bg: Color {
+        let d = UserDefaults.standard
+        return IslandColors.background(mode: colorMode, custom: d.string(forKey: IslandColors.customKey) ?? "",
+                                       dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    }
+    private var tint: Color { flash.color == .primary ? fg : IslandColors.themed(flash.color, on: bg) }
+
+    var body: some View {
+        HStack(spacing: 7 * k) {
+            Image(systemName: flash.symbol)
+                .foregroundStyle(tint)
+                .symbolEffect(.bounce, value: bounce)
+                .scaleEffect(shown ? 1 : 0.4)
+                .opacity(shown ? 1 : 0)
+            Text(flash.title).lineLimit(1)
+                .opacity(shown ? 1 : 0)
+                .offset(x: shown ? 0 : -6)
+            Spacer(minLength: 6)
+            HStack(spacing: 7 * k) {
+                if let r = flash.ring { Ring(value: r, color: tint, width: 2 * k).frame(width: 13 * k, height: 13 * k) }
+                if !flash.detail.isEmpty { Text(flash.detail).foregroundStyle(tint) }
+                if let s = detailIcon ?? flash.detailSymbol {
+                    Image(systemName: s).foregroundStyle(tint)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .opacity(shown ? 1 : 0)
+            .offset(x: shown ? 0 : 8)
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { shown = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { bounce += 1 }
+            // The padlock starts in the old state and snaps to the new one.
+            if let from = flash.detailFrom {
+                detailIcon = from
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { detailIcon = flash.detailSymbol }
+                }
+            }
         }
     }
 }

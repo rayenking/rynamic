@@ -22,6 +22,35 @@ enum IslandColors {
         isSantoryu(UserDefaults.standard.string(forKey: modeKey) ?? "") ? santoryuAccent : nil
     }
 
+    /// A status color (system green, red, yellow, blue, orange) in the island's theme:
+    /// Santoryu's palette, or a deeper shade on light islands so it stays readable.
+    static func themed(_ c: Color, on bg: Color) -> Color {
+        guard let rgb = NSColor(c).usingColorSpace(.sRGB) else { return c }
+        let hex = String(format: "#%02X%02X%02X", Int(round(rgb.redComponent * 255)),
+                         Int(round(rgb.greenComponent * 255)), Int(round(rgb.blueComponent * 255)))
+        let lightBG = foreground(for: bg) == .black
+        let mode = UserDefaults.standard.string(forKey: modeKey) ?? ""
+        if isSantoryu(mode) {
+            let light = mode == "santoryu-light"
+            switch hex {
+            case "#30D158": return santoryuAccent
+            case "#FF453A": return Color(hex: light ? "#8E3B45" : "#C96A72")
+            case "#FFD60A", "#FF9F0A": return Color(hex: light ? "#98712D" : "#C7A45B")
+            case "#0A84FF": return Color(hex: light ? "#285F8A" : "#97C7E0")
+            default: return c
+            }
+        }
+        guard lightBG else { return c }
+        switch hex {
+        case "#30D158": return Color(hex: "#248A3D")
+        case "#FF453A": return Color(hex: "#D70015")
+        case "#FFD60A": return Color(hex: "#A05A00")
+        case "#FF9F0A": return Color(hex: "#C93400")
+        case "#0A84FF": return Color(hex: "#0040DD")
+        default: return c
+        }
+    }
+
     static func background(mode: String, custom: String, dark: Bool) -> Color {
         switch mode {
         case "santoryu": return Color(hex: "#101812")

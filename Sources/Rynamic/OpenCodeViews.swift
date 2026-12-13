@@ -31,6 +31,7 @@ enum OCStyle {
         case "webfetch", "websearch", "fetch": return "globe"
         case "task", "agent": return "person.2"
         case "todowrite", "todo": return "checklist"
+        case "compact": return "arrow.down.right.and.arrow.up.left"
         default: return "wrench.and.screwdriver"
         }
     }
@@ -730,14 +731,8 @@ struct OCContextView: View {
                     }
                 }
                 .scrollIndicators(.never)
-                Button { oc.compact(); close() } label: {
-                    Label("Compact now", systemImage: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(fg.opacity(0.08)))
-                }
-                .buttonStyle(.plain)
-                .disabled(oc.currentID == nil)
+                Text("Type /compact in the prompt to summarize older messages.")
+                    .font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.5))
             } else {
                 Text(oc.currentID == nil ? "Send a message to start the session." : "Loading…")
                     .font(.system(size: 12)).foregroundStyle(fg.opacity(0.5))
