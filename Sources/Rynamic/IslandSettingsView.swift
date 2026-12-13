@@ -22,6 +22,8 @@ struct IslandSettingsView: View {
     @AppStorage("idleShowCount") private var idleShowCount = false
     @AppStorage("idleHoverGrow") private var idleHoverGrow = 3.0
     @AppStorage("idleHoverPercent") private var idleHoverPercent = true
+    @AppStorage("swipeVolume") private var swipeVolume = true
+    @AppStorage("swipeVolumeReverse") private var swipeVolumeReverse = false
     @AppStorage("screenshotMode") private var screenshotMode = "file"
     @AppStorage("laCharging") private var laCharging = true
     @AppStorage("laDevice") private var laDevice = true
@@ -126,6 +128,9 @@ struct IslandSettingsView: View {
                     card("On hover") {
                         line("Grow") { ValueSlider(fg: fg, value: $idleHoverGrow, range: 0...10, step: 1, unit: "pt", zeroLabel: "off") }
                         line("Battery percentage") { Switch(fg: fg, bg: bg, isOn: $idleHoverPercent) }
+                        line("Two-finger swipe sets volume") { Switch(fg: fg, bg: bg, isOn: $swipeVolume) }
+                        line("Reverse swipe direction") { Switch(fg: fg, bg: bg, isOn: $swipeVolumeReverse) }
+                            .disabled(!swipeVolume).opacity(swipeVolume ? 1 : 0.4)
                         Text("If it doesn't fit, make the island wider under Size.")
                             .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
                     }

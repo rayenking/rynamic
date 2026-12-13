@@ -240,6 +240,8 @@ private struct IslandTab: View {
     @AppStorage("hoverExpand") private var hoverExpand = false
     @AppStorage("hapticFeedback") private var hapticFeedback = true
     @AppStorage("hudEnabled") private var hudEnabled = true
+    @AppStorage("swipeVolume") private var swipeVolume = true
+    @AppStorage("swipeVolumeReverse") private var swipeVolumeReverse = false
     @AppStorage("hudReplaceSystem") private var hudReplaceSystem = false
     @AppStorage("laCharging") private var laCharging = true
     @AppStorage("laDevice") private var laDevice = true
@@ -350,6 +352,9 @@ private struct IslandTab: View {
                 Toggle("Volume & brightness HUD", isOn: $hudEnabled)
                 Toggle("Replace the macOS HUD (needs Accessibility)", isOn: $hudReplaceSystem)
                     .disabled(!hudEnabled).padding(.leading, 16)
+                Toggle("Two-finger swipe over the idle island sets the volume (up / right = louder)", isOn: $swipeVolume)
+                Toggle("Reverse swipe direction", isOn: $swipeVolumeReverse)
+                    .disabled(!swipeVolume).padding(.leading, 16)
             }
             Section {
                 Picker("Agent", selection: $codeAgent) {

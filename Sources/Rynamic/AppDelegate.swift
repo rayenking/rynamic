@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "nowPlaying": true,
             "nowPlayingPill": true,
             "hudEnabled": true,
+            "swipeVolume": true,
             "hudReplaceSystem": false,
             "hoverExpand": false,
             "hapticFeedback": true,

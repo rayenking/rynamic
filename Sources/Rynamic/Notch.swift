@@ -939,6 +939,9 @@ final class NotchController {
     private var globalMove: Any?
     private var localMove: Any?
     private var localClick: Any?
+    private var localScroll: Any?
+    /// Swipe distance not yet turned into a volume step.
+    private var swipeCarry: CGFloat = 0
 
     var menuProvider: (() -> NSMenu)? {
         get { host.menuProvider }
@@ -988,6 +991,13 @@ final class NotchController {
             self.panel.alphaValue = on ? 0 : 1
             self.panel.ignoresMouseEvents = on
             if !on { self.panel.makeKey(); self.updateMouse() }
+        }
+        // Two fingers over the idle island: up / right = louder, down / left = quieter (Settings).
+        localScroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+            guard let self, e.window === self.panel, self.model.mode == .idle, self.model.hovering,
+                  UserDefaults.standard.bool(forKey: "swipeVolume") else { return e }
+            self.swipeVolume(e)
+            return nil
         }
         globalClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             DispatchQueue.main.async {
@@ -1163,6 +1173,36 @@ final class NotchController {
             return abs(r.minY - top) < 2 && r.minX >= f.minX && r.minX < f.maxX
         }
         if model.menuBarRevealed != shown { model.menuBarRevealed = shown }
+    }
+
+    /// Turn a scroll over the idle island into volume steps, with the HUD as feedback.
+    private func swipeVolume(_ e: NSEvent) {
+        // Momentum after the fingers lift would overshoot.
+        guard e.momentumPhase.isEmpty else { return }
+        if e.phase == .began { swipeCarry = 0 }
+        // Where the fingers went, whatever the natural-scrolling setting: + = up / right.
+        let flip: CGFloat = e.isDirectionInvertedFromDevice ? -1 : 1
+        let up = e.scrollingDeltaY * flip
+        let right = -e.scrollingDeltaX * flip
+        var amount = abs(up) >= abs(right) ? up : right
+        if UserDefaults.standard.bool(forKey: "swipeVolumeReverse") { amount = -amount }
+        let hud = HUDMonitor.shared
+        guard var v = hud.currentVolume() else { return }
+        if e.hasPreciseScrollingDeltas {
+            // Trackpad: about 1/16 of the range per 24 points of finger travel.
+            swipeCarry += amount
+            let steps = (swipeCarry / 24).rounded(.towardZero)
+            guard steps != 0 else { return }
+            swipeCarry -= steps * 24
+            v += Float(steps) / 16
+        } else {
+            // Mouse wheel: one notch, one step.
+            guard amount != 0 else { return }
+            v += amount > 0 ? 1 / 16 : -1 / 16
+        }
+        v = min(1, max(0, (v * 16).rounded() / 16))
+        hud.userSetVolume(v)
+        ActivityCenter.shared.showHUD(.init(kind: .volume, value: Double(v), muted: v == 0))
     }
 
     private func updateMouse() {
