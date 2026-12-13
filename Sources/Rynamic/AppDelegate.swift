@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "laLowPower": true,
             "laMute": true,
             "laCapsLock": true,
+            "laCall": true,
+            "callProbe": true,
             "laGame": true,
             "laOpenCode": true,
             "ocSound": true,

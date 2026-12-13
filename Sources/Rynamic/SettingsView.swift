@@ -252,6 +252,7 @@ private struct IslandTab: View {
     @AppStorage("laLowPower") private var laLowPower = true
     @AppStorage("laMute") private var laMute = true
     @AppStorage("laCapsLock") private var laCapsLock = true
+    @AppStorage("laCall") private var laCall = true
     @AppStorage("laGame") private var laGame = true
     @AppStorage("laOpenCode") private var laOpenCode = true
     @AppStorage("ocSound") private var ocSound = true
@@ -347,6 +348,7 @@ private struct IslandTab: View {
                 Toggle("Audio device connected / disconnected", isOn: $laDevice)
                 Toggle("Mute / unmute", isOn: $laMute)
                 Toggle("Caps Lock", isOn: $laCapsLock)
+                Toggle("Calls (FaceTime, WhatsApp, Zoom, Meet… using the microphone)", isOn: $laCall)
                 Toggle("Game opened (Game Mode)", isOn: $laGame)
                 Toggle("Screen unlocked", isOn: $laUnlock)
                 Toggle("Volume & brightness HUD", isOn: $hudEnabled)

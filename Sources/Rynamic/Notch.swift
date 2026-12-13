@@ -317,6 +317,7 @@ struct NotchView: View {
     @ObservedObject var model: NotchModel
     @ObservedObject private var activity = ActivityCenter.shared
     @ObservedObject private var nowPlaying = NowPlaying.shared
+    @ObservedObject private var thinkingPresence = OCThinking.Presence.shared
     @Environment(\.colorScheme) private var scheme
     @AppStorage(IslandColors.modeKey) private var colorMode = "reverse"
     @AppStorage(IslandColors.customKey) private var customColor = IslandColors.defaultCustom
@@ -383,14 +384,23 @@ struct NotchView: View {
         return AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: r, bottomTrailingRadius: r))
     }
 
+    /// Hovering a pill whose agent is thinking out loud (OpenCode reasoning): widen it to read.
+    private var showsThinking: Bool {
+        let oc = OpenCodeClient.shared
+        guard model.mode == .idle, model.hoverIdle, activity.openCodeBusy, !activity.openCodeAttention,
+              activity.hud == nil, activity.flash == nil,
+              let sid = oc.pillSession, (oc.activity[sid] ?? "thinking") == "thinking" else { return false }
+        return thinkingPresence.sessions.contains(sid)
+    }
+
     private var width: CGFloat {
         switch model.mode {
         case .idle:
             guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width + hoverGrowth * 2 }
-            let want: CGFloat = activity.hud != nil ? 240 : activity.flash != nil ? flashPillWidth
+            let want: CGFloat = activity.incomingCall != nil ? (model.hoverIdle ? 260 : 200) : activity.hud != nil ? 240 : activity.flash != nil ? flashPillWidth
                 : activity.openCodeAttention ? (model.hoverIdle && !OpenCodeClient.shared.permissions.isEmpty ? 400 : 280)
-                : activity.recordingStart != nil ? 220 : activity.timerActive ? 170
-                : activity.openCodeBusy ? openCodePillWidth : 200
+                : activity.recordingStart != nil ? 220 : activity.call != nil ? 215 : activity.timerActive ? 170
+                : activity.openCodeBusy ? (showsThinking ? 340 : openCodePillWidth) : 200
             return max(model.notchSize.width, want) + (activity.burst ? 100 : 0)
         case .compact: return NotchMetrics.compactWidth
         case .detail: return NotchMetrics.detailWidth
@@ -534,7 +544,8 @@ struct NotchView: View {
         if !model.hasNotch && activity.hasActivity {
             ActivityPill(fg: fg, big: activity.burst, hovered: model.hoverIdle)
                 .padding(.horizontal, activity.burst ? 18 : (floating ? idleHeight / 2 : 11))
-                .frame(height: activity.burst ? idleHeight + 26 : idleHeight)
+                .frame(height: activity.burst ? idleHeight + 26 : idleHeight + (showsThinking ? OCThinking.extraHeight : 0)
+                       + (activity.incomingCall != nil && model.hoverIdle ? IncomingCallPill.hoverExtraHeight : 0))
         } else if !model.hasNotch {
             HStack(spacing: 7) {
                 if logoSize > 0 {

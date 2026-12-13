@@ -34,6 +34,7 @@ struct IslandSettingsView: View {
     @AppStorage("laLowPower") private var laLowPower = true
     @AppStorage("laMute") private var laMute = true
     @AppStorage("laCapsLock") private var laCapsLock = true
+    @AppStorage("laCall") private var laCall = true
     @AppStorage("laGame") private var laGame = true
     @AppStorage("laOpenCode") private var laOpenCode = true
     @AppStorage("ocSound") private var ocSound = true
@@ -244,6 +245,7 @@ struct IslandSettingsView: View {
                             line("Audio device") { Switch(fg: fg, bg: bg, isOn: $laDevice) }
                             line("Mute / unmute") { Switch(fg: fg, bg: bg, isOn: $laMute) }
                             line("Caps Lock") { Switch(fg: fg, bg: bg, isOn: $laCapsLock) }
+                            line("Calls") { Switch(fg: fg, bg: bg, isOn: $laCall) }
                             line("Game Mode") { Switch(fg: fg, bg: bg, isOn: $laGame) }
                             line("Unlocked") { Switch(fg: fg, bg: bg, isOn: $laUnlock) }
                         }

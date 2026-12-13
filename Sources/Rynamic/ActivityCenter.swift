@@ -49,7 +49,19 @@ final class ActivityCenter: ObservableObject {
     /// OpenCode agent working / waiting for a permission ("laOpenCode" setting).
     var openCodeBusy: Bool { d.bool(forKey: "laOpenCode") && OpenCodeClient.shared.pillSession != nil }
     var openCodeAttention: Bool { d.bool(forKey: "laOpenCode") && OpenCodeClient.shared.needsYou }
-    var hasActivity: Bool { hud != nil || flash != nil || recordingStart != nil || timerActive || openCodeBusy || openCodeAttention || musicActive }
+    /// A call app is using the microphone ("laCall" setting).
+    var call: CallMonitor.Call? { CallMonitor.shared.call }
+    var incomingCall: CallMonitor.Incoming? { d.bool(forKey: "laCall") ? CallMonitor.shared.incoming : nil }
+    var hasActivity: Bool { hud != nil || flash != nil || recordingStart != nil || call != nil || incomingCall != nil || timerActive || openCodeBusy || openCodeAttention || musicActive }
+
+    /// A call started, ended or was muted: refresh the pill (pop when it starts).
+    func callChanged() {
+        let was = lastCall
+        lastCall = call != nil || incomingCall != nil
+        withAnimation(NotchView.morph) { objectWillChange.send() }
+        if lastCall && !was { pulse() }
+    }
+    private var lastCall = false
 
     /// OpenCode state changed: refresh the pill (pop when the agent starts / asks).
     func openCodeChanged() {
@@ -93,6 +105,7 @@ final class ActivityCenter: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        CallMonitor.shared.start()
 
         // Started charging.
         BatteryMonitor.shared.$charging
@@ -495,7 +508,9 @@ struct ActivityPill: View {
 
     @ViewBuilder private var content: some View {
         Group {
-            if let h = center.hud {
+            if let inc = center.incomingCall {
+                IncomingCallPill(call: inc, fg: fg, k: k, hovered: hovered)
+            } else if let h = center.hud {
                 HUDBar(fg: fg, hud: h, big: big)
             } else if let f = center.flash {
                 FlashContent(flash: f, fg: fg, k: k).id(f.id)
@@ -515,6 +530,8 @@ struct ActivityPill: View {
                     .buttonStyle(.plain)
                     .help("Stop recording")
                 }
+            } else if let c = center.call {
+                CallPill(call: c, fg: fg, k: k)
             } else if center.timerActive {
                 // Like iPhone: orange progress ring on the left, time left on the right.
                 TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
@@ -674,5 +691,80 @@ private struct FlashContent: View {
                 }
             }
         }
+    }
+}
+
+/// On a call: the app, how long, and whether the mic is muted (shown only, no buttons).
+struct CallPill: View {
+    let call: CallMonitor.Call
+    let fg: Color
+    let k: CGFloat
+    private let green = Color(hex: "#30D158")
+
+    var body: some View {
+        let muted = CallMonitor.shared.muted
+        HStack(spacing: 7 * k) {
+            Image(nsImage: call.icon).resizable().frame(width: 15 * k, height: 15 * k)
+            Image(systemName: "waveform").foregroundStyle(green)
+                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: muted != true)
+            Text(call.name).lineLimit(1).foregroundStyle(fg.opacity(0.8))
+            Spacer(minLength: 6)
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                Text(ActivityCenter.format(ctx.date.timeIntervalSince(call.since))).foregroundStyle(green)
+            }
+            if let m = muted {
+                Image(systemName: m ? "mic.slash.fill" : "mic.fill")
+                    .foregroundStyle(m ? Color(hex: "#FF453A") : fg.opacity(0.8))
+            }
+        }
+    }
+}
+
+/// A call ringing. Small: who, with a ringing phone. Hovered: it grows, with the app's call
+/// kind and big Decline / Accept buttons (they press the app's own buttons).
+struct IncomingCallPill: View {
+    let call: CallMonitor.Incoming
+    let fg: Color
+    let k: CGFloat
+    var hovered = false
+    @State private var ring = false
+    static let hoverExtraHeight: CGFloat = 24
+
+    var body: some View {
+        HStack(spacing: 8 * k) {
+            Image(nsImage: call.icon).resizable().frame(width: (hovered ? 24 : 15) * k, height: (hovered ? 24 : 15) * k)
+                .rotationEffect(.degrees(ring ? 8 : -8))
+                .animation(.easeInOut(duration: 0.12).repeatForever(autoreverses: true), value: ring)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(call.caller).lineLimit(1).foregroundStyle(fg)
+                    .font(.system(size: (hovered ? 13 : 11) * k, weight: .semibold))
+                if hovered {
+                    Text(call.kind).lineLimit(1).font(.system(size: 10 * k)).foregroundStyle(fg.opacity(0.55))
+                }
+            }
+            Spacer(minLength: 6)
+            if hovered {
+                if call.decline != nil {
+                    circle("phone.down.fill", Color(hex: "#FF453A"), help: "Decline") { CallMonitor.shared.decline() }
+                }
+                circle("phone.fill", Color(hex: "#30D158"), help: "Accept") { CallMonitor.shared.answer() }
+            } else {
+                Image(systemName: "phone.fill").font(.system(size: 10 * k, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#30D158"))
+                    .symbolEffect(.pulse, options: .repeating)
+            }
+        }
+        .onAppear { ring = true }
+    }
+
+    private func circle(_ symbol: String, _ color: Color, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12 * k, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 30 * k, height: 30 * k)
+                .background(Circle().fill(color))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }

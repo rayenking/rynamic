@@ -173,6 +173,10 @@ final class BannerReader {
             seen[key] = now
             if silent { continue }
             Log.write("banner: app=\(item.bundleID) title=\(item.title.prefix(40)) body=\(item.body.prefix(60))")
+            if UserDefaults.standard.bool(forKey: "callProbe") {
+                Log.write("call-probe: banner app=\(item.bundleID) actions=\(((acts as? [String]) ?? []).map { $0.components(separatedBy: "\n").first ?? $0 })\n"
+                          + CallMonitor.dump(b, depth: 0))
+            }
             onBanner?(item)
         }
         updateHiding(bannerWindows: bannerWindows, panelOpen: panelOpen)

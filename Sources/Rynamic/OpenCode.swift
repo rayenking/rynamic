@@ -1357,7 +1357,9 @@ final class OpenCodeClient: ObservableObject {
             compactPending = false
             if isCurrent { scheduleReload(); loadContext() }
         case "session.reasoning.started":
-            if let sid { activity[sid] = "thinking" }
+            if let sid { activity[sid] = "thinking"; OCThinking.shared.start(sid) }
+        case "session.reasoning.delta":
+            if let sid, let delta = (data["delta"] as? String) ?? (data["text"] as? String) { OCThinking.shared.append(sid, delta) }
         case "session.text.started":
             if let sid { activity[sid] = "writing" }
         case "session.text.delta":
@@ -1587,5 +1589,43 @@ struct OCSoundPicker: View {
             }
             .buttonStyle(.plain).help("Play").disabled(value == "none")
         }
+    }
+}
+
+/// The agent's reasoning as it streams (OpenCode sends it; Claude Code doesn't), kept apart from
+/// OpenCodeClient so each delta only redraws the pill that shows it on hover.
+final class OCThinking: ObservableObject {
+    static let shared = OCThinking()
+    @Published private(set) var text: [String: String] = [:]
+
+    /// Which sessions have reasoning to show. Separate so the island's size only reacts when
+    /// that changes, not on every delta.
+    final class Presence: ObservableObject {
+        static let shared = Presence()
+        @Published private(set) var sessions: Set<String> = []
+        func set(_ sid: String, _ on: Bool) {
+            if on != sessions.contains(sid) { if on { sessions.insert(sid) } else { sessions.remove(sid) } }
+        }
+    }
+
+    func start(_ sid: String) { text[sid] = ""; Presence.shared.set(sid, false) }
+
+    func append(_ sid: String, _ delta: String) {
+        var t = (text[sid] ?? "") + delta
+        // Only the end is ever shown.
+        if t.count > 600 { t = String(t.suffix(450)) }
+        text[sid] = t
+        Presence.shared.set(sid, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    /// Lines of reasoning shown in the hovered pill, and the height they add to it.
+    static let lines = 3
+    static let extraHeight: CGFloat = 46
+
+    /// The latest bit of reasoning as one line ("" when there's none).
+    func line(_ sid: String) -> String {
+        let t = (text[sid] ?? "").replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+        return t
     }
 }

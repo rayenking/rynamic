@@ -1083,6 +1083,7 @@ struct OCPillContent: View {
     let k: CGFloat
     var hovered = false
     @ObservedObject private var oc = OpenCodeClient.shared
+    @ObservedObject private var thinking = OCThinking.shared
 
     private func pillButton(_ t: String, strong: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -1122,6 +1123,30 @@ struct OCPillContent: View {
                 Spacer(minLength: 6)
                 Text("Has a question").foregroundStyle(fg.opacity(0.75)).lineLimit(1)
             }
+        } else if let sid = oc.pillSession, hovered, (oc.activity[sid] ?? "thinking") == "thinking",
+                  !thinking.line(sid).isEmpty {
+            // Hovered while it thinks: the pill grows down and shows the end of its reasoning.
+            VStack(alignment: .leading, spacing: 4 * k) {
+                HStack(spacing: 7 * k) {
+                    OCActivityIcon(kind: .thinking, color: fg, size: 11 * k)
+                    Text("Thinking").foregroundStyle(fg.opacity(0.8))
+                    Spacer(minLength: 6)
+                    if let since = oc.busySince[sid] {
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            Text(ActivityCenter.format(ctx.date.timeIntervalSince(since))).foregroundStyle(fg.opacity(0.55))
+                        }
+                    }
+                }
+                Text(thinking.line(sid))
+                    .font(.system(size: 10.5 * k, weight: .regular)).italic()
+                    .foregroundStyle(fg.opacity(0.65))
+                    .lineLimit(OCThinking.lines).truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .bottomLeading)
+                    .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    .animation(nil, value: thinking.line(sid))
+            }
+            .padding(.vertical, 7 * k)
+            .transition(.opacity)
         } else if let sid = oc.pillSession {
             HStack(spacing: 7 * k) {
                 let label = oc.activity[sid] ?? "thinking"
