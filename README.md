@@ -21,12 +21,19 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/notification.png" width="420"><br><sub>A new notification</sub></td>
+    <td align="center"><img src="docs/images/notification.png" width="400"><br><sub>A new notification</sub></td>
     <td align="center"><img src="docs/images/detail.png" width="420"><br><sub>Open, reply or close</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/history.png" width="420"><br><sub>Notification history</sub></td>
     <td align="center"><img src="docs/images/menu.png" width="420"><br><sub>Quick tools</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/code.png" width="420"><br><sub>Code tab: chat with OpenCode</sub></td>
+    <td align="center"><img src="docs/images/settings-code.png" width="420"><br><sub>Settings → Code: install and run OpenCode</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/images/code-context.png" width="860"><br><sub>Context card beside the island</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/settings.png" width="420"><br><sub>Settings inside the island</sub></td>
@@ -35,10 +42,11 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   <tr>
     <td align="center"><img src="docs/images/shelf.png" width="420"><br><sub>File shelf with AirDrop</sub></td>
     <td align="center">
-      <img src="docs/images/idle.png" width="166"><br><sub>Idle</sub><br><br>
-      <img src="docs/images/charging.png" width="304"><br><sub>Charging</sub><br><br>
-      <img src="docs/images/volume.png" width="264"><br><sub>Volume HUD</sub><br><br>
-      <img src="docs/images/timer.png" width="194"><br><sub>Timer</sub>
+      <img src="docs/images/idle.png" width="142"><br><sub>Idle</sub><br><br>
+      <img src="docs/images/code-busy.png" width="198"><br><sub>Agent at work</sub><br><br>
+      <img src="docs/images/charging.png" width="380"><br><sub>Charging</sub><br><br>
+      <img src="docs/images/volume.png" width="240"><br><sub>Volume HUD</sub><br><br>
+      <img src="docs/images/timer.png" width="170"><br><sub>Timer</sub>
     </td>
   </tr>
 </table>

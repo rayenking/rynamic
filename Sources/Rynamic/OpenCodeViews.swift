@@ -364,7 +364,7 @@ struct OCComposer: View {
             if big { agentOpen.toggle() } else { withAnimation(NotchView.morph) { oc.picker = oc.picker == .agent ? nil : .agent } }
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: "cube").font(.system(size: big ? 11 : 11, weight: .medium))
+                AgentGlyph(color: fg.opacity(0.85)).frame(width: 13, height: 13)
                 Text(oc.currentAgentName).font(.system(size: big ? 12 : 11.5, weight: .medium)).lineLimit(1)
             }
             .foregroundStyle(fg.opacity(0.85))
@@ -1042,6 +1042,32 @@ struct OCSessionPill: View {
 }
 
 /// The OpenCode mark: a tall square frame with the lower half of its window filled in.
+/// The agent, drawn as a small character: a rounded head with two eyes and an antenna.
+struct AgentGlyph: View {
+    var color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let line = max(1.2, w * 0.1)
+            // Antenna
+            var stem = Path()
+            stem.move(to: CGPoint(x: w / 2, y: h * 0.12))
+            stem.addLine(to: CGPoint(x: w / 2, y: h * 0.3))
+            ctx.stroke(stem, with: .color(color), style: StrokeStyle(lineWidth: line, lineCap: .round))
+            ctx.fill(Path(ellipseIn: CGRect(x: w / 2 - w * 0.09, y: 0, width: w * 0.18, height: w * 0.18)), with: .color(color))
+            // Head
+            let head = CGRect(x: w * 0.08, y: h * 0.3, width: w * 0.84, height: h * 0.64)
+            ctx.stroke(Path(roundedRect: head, cornerRadius: w * 0.24), with: .color(color), lineWidth: line)
+            // Eyes
+            let eye = w * 0.15
+            for x in [w * 0.33, w * 0.67] {
+                ctx.fill(Path(ellipseIn: CGRect(x: x - eye / 2, y: h * 0.56 - eye / 2, width: eye, height: eye)), with: .color(color))
+            }
+        }
+    }
+}
+
 struct OpenCodeMark: View {
     var color: Color = .primary
 
