@@ -166,6 +166,7 @@ private struct AppsTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            ConnectedApps()
             SetupGuide()
             HStack {
                 TextField("Search apps", text: $query)
@@ -203,6 +204,43 @@ private struct AppsTab: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             apps = NCPrefs.apps()
         }
+    }
+}
+
+/// Apps sending notifications over the app bridge (see README, "App bridge").
+private struct ConnectedApps: View {
+    @ObservedObject private var bridge = AppBridge.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Connected apps").font(.headline)
+            if bridge.clients.isEmpty {
+                Text("No app is connected to the app bridge. Apps that support it send their notifications and calls straight to Rynamic.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(bridge.clients) { c in
+                HStack(spacing: 10) {
+                    Image(nsImage: AppInfo.lookup(c.bundleID).1).resizable().frame(width: 24, height: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(c.app)
+                        Text("\(c.bundleID) · version \(c.version.isEmpty ? "?" : c.version) · protocol \(c.proto)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let n = bridge.unread[c.bundleID] {
+                        Text("\(n) unread").font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 4) {
+                        Circle().fill(Color.green).frame(width: 7, height: 7)
+                        Text("Connected").font(.caption)
+                    }
+                    .help("Since \(c.connectedAt.formatted(date: .omitted, time: .shortened)) · \(c.capabilities.joined(separator: ", "))")
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 }
 

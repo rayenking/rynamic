@@ -56,6 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         OpenCodeClient.shared.onAttention = { [weak self] in self?.notch.model.showCode() }
         OpenCodeClient.shared.start()
 
+        AppBridge.shared.onNotification = { [weak self] item in
+            guard !DemoMode.isOn else { return }
+            self?.notch.model.upsertBridge(item)
+        }
+        AppBridge.shared.onRetract = { [weak self] ref in self?.notch.model.retractBridge(ref) }
+        AppBridge.shared.onIncomingCall = { [weak self] client in self?.notch.model.makeRoomForCall(client: client) }
+        AppBridge.shared.start()
+
         watcher.onNew = { [weak self] items in self?.deliver(items) }
         bannerReader.onBanner = { [weak self] item in self?.deliver([item]) }
         bannerReader.onIcon = { [weak self] name, img in self?.notch.model.updateIcon(appName: name, img) }
@@ -91,6 +99,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the same notification is shown only once.
     private func deliver(_ items: [NotifItem]) {
         guard !DemoMode.isOn else { return }   // demo mode shows sample notifications only
+        // An app sending over the bridge already delivered these itself: skip its copies from
+        // the database and the banners.
+        let bridged = AppBridge.shared.connectedBundleIDs
+        let items = items.filter { !bridged.contains($0.bundleID) }
+        guard !items.isEmpty else { return }
         let now = Date()
         recentKeys = recentKeys.filter { now.timeIntervalSince($0.value) < 120 }
         let fresh = items.filter { item in

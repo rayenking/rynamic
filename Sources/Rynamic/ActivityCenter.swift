@@ -531,7 +531,7 @@ struct ActivityPill: View {
                     .help("Stop recording")
                 }
             } else if let c = center.call {
-                CallPill(call: c, fg: fg, k: k)
+                CallPill(call: c, fg: fg, k: k, hovered: hovered)
             } else if center.timerActive {
                 // Like iPhone: orange progress ring on the left, time left on the right.
                 TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
@@ -694,29 +694,79 @@ private struct FlashContent: View {
     }
 }
 
-/// On a call: the app, how long, and whether the mic is muted (shown only, no buttons).
+/// On a call: the app, how long, and whether the mic is muted. A call an app reports over the
+/// bridge shows just who and how long; hovered, the pill grows downward with Mute / End under
+/// the name (only the buttons the app says it can do).
 struct CallPill: View {
     let call: CallMonitor.Call
     let fg: Color
     let k: CGFloat
+    var hovered = false
     private let green = Color(hex: "#30D158")
+    private let red = Color(hex: "#FF453A")
+    static let hoverExtraHeight: CGFloat = 36
+
+    /// A bridge call with at least one button: it opens on hover.
+    static func hasButtons(_ call: CallMonitor.Call?) -> Bool {
+        guard let b = call?.bridge else { return false }
+        return b.canMute || b.canHangUp
+    }
+
+    static func width(_ call: CallMonitor.Call?, hovered: Bool) -> CGFloat {
+        hovered && hasButtons(call) ? 240 : 215
+    }
 
     var body: some View {
-        let muted = CallMonitor.shared.muted
-        HStack(spacing: 7 * k) {
-            Image(nsImage: call.icon).resizable().frame(width: 15 * k, height: 15 * k)
-            Image(systemName: "waveform").foregroundStyle(green)
-                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: muted != true)
-            Text(call.name).lineLimit(1).foregroundStyle(fg.opacity(0.8))
-            Spacer(minLength: 6)
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                Text(ActivityCenter.format(ctx.date.timeIntervalSince(call.since))).foregroundStyle(green)
+        let open = hovered && Self.hasButtons(call)
+        VStack(alignment: .leading, spacing: 5 * k) {
+            HStack(spacing: 7 * k) {
+                Image(nsImage: call.icon).resizable()
+                    .frame(width: (open ? 18 : 15) * k, height: (open ? 18 : 15) * k)
+                Image(systemName: "waveform").foregroundStyle(green)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: muted != true)
+                Text(call.name).lineLimit(1).foregroundStyle(fg.opacity(open ? 1 : 0.8))
+                Spacer(minLength: 6)
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    Text(ActivityCenter.format(ctx.date.timeIntervalSince(call.since))).foregroundStyle(green)
+                }
+                // Other calls (no buttons) keep the mute state next to the time.
+                if call.bridge == nil, let m = muted {
+                    Image(systemName: m ? "mic.slash.fill" : "mic.fill")
+                        .foregroundStyle(m ? red : fg.opacity(0.8))
+                }
             }
-            if let m = muted {
-                Image(systemName: m ? "mic.slash.fill" : "mic.fill")
-                    .foregroundStyle(m ? Color(hex: "#FF453A") : fg.opacity(0.8))
+            if open, let b = call.bridge {
+                HStack(spacing: 10 * k) {
+                    if b.canMute {
+                        button(b.muted ? "mic.slash.fill" : "mic.fill", b.muted ? "Unmute" : "Mute",
+                               fill: b.muted ? red : fg.opacity(0.16), icon: b.muted ? .white : fg) {
+                            CallMonitor.shared.toggleMute()
+                        }
+                    }
+                    if b.canHangUp {
+                        button("phone.down.fill", "End call", fill: red, icon: .white) { CallMonitor.shared.hangUp() }
+                    }
+                }
+                .padding(.leading, 25 * k)   // under the name
+                .transition(.opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.9, anchor: .topLeading)))
             }
         }
+        .animation(NotchView.morph, value: open)
+    }
+
+    private var muted: Bool? { CallMonitor.shared.muted }
+
+    private func button(_ symbol: String, _ help: String, fill: Color, icon: Color,
+                        _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 13 * k, weight: .bold))
+                .foregroundStyle(icon)
+                .frame(width: 30 * k, height: 30 * k)
+                .background(Circle().fill(fill))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }
 
@@ -744,10 +794,12 @@ struct IncomingCallPill: View {
             }
             Spacer(minLength: 6)
             if hovered {
-                if call.decline != nil {
+                if call.canDecline {
                     circle("phone.down.fill", Color(hex: "#FF453A"), help: "Decline") { CallMonitor.shared.decline() }
                 }
-                circle("phone.fill", Color(hex: "#30D158"), help: "Accept") { CallMonitor.shared.answer() }
+                if call.canAnswer {
+                    circle("phone.fill", Color(hex: "#30D158"), help: "Accept") { CallMonitor.shared.answer() }
+                }
             } else {
                 Image(systemName: "phone.fill").font(.system(size: 10 * k, weight: .semibold))
                     .foregroundStyle(Color(hex: "#30D158"))

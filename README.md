@@ -66,6 +66,9 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   the banner the first time it appears.
 - Reads system banners instantly through Accessibility (optional) and can hide them.
 - App list with a button that opens each app's notification page in System Settings.
+- Apps can also send their notifications and calls straight to Rynamic over the
+  [app bridge](#app-bridge): no database polling, no Accessibility, and Open / Reply go
+  back to the app itself.
 
 **Island**
 - Two styles: **Notch** (attached to the top) or **Dynamic Island** (floating pill).
@@ -93,6 +96,11 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   audio device connected or disconnected, mute and unmute, Caps Lock, a game opening
   (Game Mode), and screen unlocked. Each one can be turned off.
 - Volume and brightness HUD, which can optionally replace the macOS HUD.
+- Calls: a pill with the app, a sound wave and the duration while an app uses the
+  microphone for a call (FaceTime, WhatsApp, Zoom, Meet in a browser, …). An incoming
+  WhatsApp call shows Accept / Decline. Calls from apps on the [app bridge](#app-bridge)
+  show their caller and, on hover, Mute and End; Accept and Decline open the app, like a
+  native call notification. Calls show over fullscreen apps too, when notifications do.
 
 ### Code tab (OpenCode or Claude Code)
 
@@ -155,7 +163,8 @@ the same as in the terminal.
 ### Open and Reply
 
 Open and Reply drive the macOS notification through Accessibility (Accessibility access is
-required, Instant mode).
+required, Instant mode). Apps connected over the [app bridge](#app-bridge) handle Open and
+Reply themselves, so none of this applies to them.
 
 - **Hide system banners** (Settings → Notifications) moves the macOS banner window off
   screen instead of closing it. The banner stays alive but out of sight, so Rynamic can
@@ -267,6 +276,68 @@ Pick one mode:
   animations stay smooth, and passes clicks through everywhere outside the island.
 
 Diagnostic log: `~/Library/Logs/Rynamic.log`.
+
+## App bridge
+
+Apps can send their notifications and calls straight to Rynamic, instead of going through
+the Notification Center database and banners. Rynamic sends the user's actions back (open,
+reply, dismiss, answer, decline, hang up, mute), so it needs no Accessibility access for
+those apps. When an app is connected, Rynamic ignores its notifications from the database
+and banners, so nothing shows twice.
+
+**Transport.** A Unix domain socket at `~/Library/Application Support/Rynamic/bridge.sock`
+(the folder is `0700`, the socket `0600`; peers running as another user are refused). Rynamic
+is the server. Messages are newline-delimited JSON: one UTF-8 object per line, at most
+512 KiB per line (a longer line closes the connection). One connection carries both
+directions. Rynamic keeps nothing for apps that are not connected: an app should reconnect
+on its own and use regular macOS notifications while it can't.
+
+**Protocol v1.** Every message has a `"type"`. Unknown fields are ignored. A notification
+`id` is an opaque string chosen by the app; a new notification with the same `id` replaces
+the old one.
+
+App to Rynamic:
+
+```jsonc
+// First message after connecting (other protocol versions are refused).
+{"type":"hello","protocol":1,"app":"MyChat","bundleID":"com.example.mychat","version":"1.2.0",
+ "capabilities":["notify","open","reply","dismiss","unread","call"]}
+
+// A notification, or a replacement for the same id. subtitle may be empty (e.g. a group name);
+// icon is an optional base64 image (e.g. a 128×128 JPEG profile photo), shown round.
+{"type":"notification","id":"chat-42","title":"Sample Friend","subtitle":"","body":"Hello",
+ "date":"2026-12-14T10:31:00Z","icon":null,"canReply":true}
+
+// The app took it back (e.g. the chat was read elsewhere).
+{"type":"retract","id":"chat-42"}
+
+// Unread count, sent when it changes.
+{"type":"unread","count":3}
+
+// Call state: "incoming" | "ongoing" | "ended"; kind: "voice" | "video".
+// Only the buttons whose can* flag is true are shown.
+{"type":"call","id":"call-1","state":"incoming","caller":"Sample Friend","kind":"voice",
+ "icon":null,"since":"2026-12-14T10:32:00Z","muted":false,
+ "canAnswer":true,"canDecline":true,"canHangUp":false,"canMute":false}
+
+// Answer to an action.
+{"type":"result","requestId":"c1-r42","ok":true}
+{"type":"result","requestId":"c1-r43","ok":false,"error":"chat not found"}
+```
+
+Rynamic to app (every action has a unique `requestId` and expects a `result` within 10 s):
+
+```jsonc
+{"type":"action","requestId":"c1-r42","action":"open","id":"chat-42"}
+{"type":"action","requestId":"c1-r43","action":"reply","id":"chat-42","text":"on my way"}
+{"type":"action","requestId":"c1-r44","action":"dismiss","id":"chat-42"}
+{"type":"action","requestId":"c1-r45","action":"answer","id":"call-1"}   // also decline, hangup, mute, unmute
+```
+
+`scripts/bridge-client.py` is a small test client with sample data: it connects, sends
+notifications and calls, and prints every action Rynamic sends. Settings → Apps lists the
+connected apps. The log (`~/Library/Logs/Rynamic.log`) records message types and lengths,
+never their contents.
 
 ## Demo mode
 

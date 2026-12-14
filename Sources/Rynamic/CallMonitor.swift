@@ -13,7 +13,9 @@ final class CallMonitor {
         let name: String
         let icon: NSImage
         let since: Date
-        static func == (a: Call, b: Call) -> Bool { a.bundleID == b.bundleID && a.since == b.since }
+        /// Reported by an app over the bridge (its buttons send actions to it).
+        var bridge: AppBridge.Call? = nil
+        static func == (a: Call, b: Call) -> Bool { a.bundleID == b.bundleID && a.since == b.since && a.bridge == b.bridge }
     }
 
     /// Apps whose microphone use means a call. Prefixes, so helper processes count too
@@ -37,9 +39,15 @@ final class CallMonitor {
         let caller: String
         let kind: String
         let icon: NSImage
-        let accept: AXUIElement
+        let accept: AXUIElement?
         let decline: AXUIElement?
-        static func == (a: Incoming, b: Incoming) -> Bool { a.bundleID == b.bundleID && a.caller == b.caller }
+        /// Reported by an app over the bridge (Accept / Decline send actions to it).
+        var bridge: AppBridge.Call? = nil
+        var canAnswer: Bool { bridge?.canAnswer ?? (accept != nil) }
+        var canDecline: Bool { bridge?.canDecline ?? (decline != nil) }
+        static func == (a: Incoming, b: Incoming) -> Bool {
+            a.bundleID == b.bundleID && a.caller == b.caller && a.bridge == b.bridge
+        }
     }
     private(set) var incoming: Incoming?
     /// The hang-up button of the call in progress, when its window has one.
@@ -85,7 +93,29 @@ final class CallMonitor {
             }
         }
         let scan = UserDefaults.standard.bool(forKey: "laCall") ? Self.scanCallWindows() : CallScan()
-        let ring = scan.incoming
+        var ring = scan.incoming
+        // Calls an app reports over the bridge win: they come with real state and buttons.
+        // The app's own audio (a web view's, which CoreAudio reports as WebKit / Safari) is the
+        // same call, so it doesn't get a second pill, also for a few seconds after it ends.
+        let bridge = AppBridge.shared
+        let bridgedApps = bridge.connectedBundleIDs
+        if let n = next, bridgedApps.contains(n.bundleID)
+            || (n.bundleID == "com.apple.Safari" && !bridgedApps.isEmpty
+                && (!bridge.calls.isEmpty || now.timeIntervalSince(bridge.lastCallEnded ?? .distantPast) < 5)) {
+            next = nil
+        }
+        if let b = bridge.calls.last {
+            let (_, appIcon) = AppInfo.lookup(b.bundleID)
+            let name = bridge.clients.first { $0.id == b.ref.client }?.app ?? b.bundleID
+            if b.state == "incoming" {
+                ring = Incoming(bundleID: b.bundleID, caller: b.caller.isEmpty ? name : b.caller,
+                                kind: "\(name) \(b.kind) call", icon: b.icon ?? appIcon, accept: nil, decline: nil, bridge: b)
+            } else {
+                ring = nil
+                next = Call(bundleID: b.bundleID, name: b.caller.isEmpty ? name : b.caller, icon: b.icon ?? appIcon,
+                            since: b.since, bridge: b)
+            }
+        }
         let hadHangup = hangup != nil, wasMuted = appMuted
         hangup = scan.hangup
         appMute = scan.mute
@@ -174,18 +204,45 @@ final class CallMonitor {
 
     func answer() {
         guard let i = incoming else { return }
-        AXUIElementPerformAction(i.accept, kAXPressAction as CFString)
+        if let b = i.bridge { Self.bringForward(b.bundleID); AppBridge.shared.perform("answer", b.ref); return }
+        guard let accept = i.accept else { return }
+        AXUIElementPerformAction(accept, kAXPressAction as CFString)
         Log.write("call: accepted from the island")
         poll()
     }
 
     func decline() {
+        if let b = incoming?.bridge { Self.bringForward(b.bundleID); AppBridge.shared.perform("decline", b.ref); return }
         if let d = incoming?.decline { AXUIElementPerformAction(d, kAXPressAction as CFString); Log.write("call: declined from the island") }
         poll()
     }
 
+    /// Answering or declining from the island opens the app, like a native call notification
+    /// does (macOS switches to its Space). A web-based app also needs its page visible to
+    /// start the call's microphone.
+    private static func bringForward(_ bundleID: String) {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+    }
+
     /// Muted, from the call app when it says, else from the mic device. nil: can't tell / can't mute.
-    var muted: Bool? { appMute != nil ? (appMuted ?? false) : micMuted }
+    var muted: Bool? {
+        if let b = call?.bridge { return b.muted }
+        return appMute != nil ? (appMuted ?? false) : micMuted
+    }
+
+    /// End / mute a call an app reports over the bridge (only when it said it can).
+    func hangUp() {
+        guard let b = call?.bridge, b.canHangUp else { return }
+        AppBridge.shared.perform("hangup", b.ref)
+    }
+
+    func toggleMute() {
+        guard let b = call?.bridge, b.canMute else { return }
+        AppBridge.shared.perform(b.muted ? "unmute" : "mute", b.ref)
+    }
 
     // MARK: - CoreAudio processes
 

@@ -59,11 +59,56 @@ final class NotchModel: ObservableObject {
         pruneTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.pruneHistory() }
     }
 
+    /// The user removed a notification (swipe, ×): bridge apps are told it was dismissed.
     func removeFromHistory(_ id: Int64) {
+        if let ref = history.first(where: { $0.id == id })?.bridge { AppBridge.shared.perform("dismiss", ref) }
         history.removeAll { $0.id == id }
     }
 
-    func clearHistory() { history.removeAll() }
+    func clearHistory() {
+        for ref in history.compactMap(\.bridge) { AppBridge.shared.perform("dismiss", ref) }
+        history.removeAll()
+    }
+
+    // MARK: - App bridge
+
+    /// A notification from the app bridge. One with the same id replaces the old one (its
+    /// chat's stack): in the history, the queue, and on screen if it is showing.
+    func upsertBridge(_ item: NotifItem) {
+        guard let ref = item.bridge else { return }
+        history.removeAll { $0.bridge == ref }
+        queue.removeAll { $0.bridge == ref }
+        // While this app's call is ringing, the call pill has the island: its notifications
+        // (often the app's own "Incoming call" one) only go to the history.
+        if AppBridge.shared.calls.contains(where: { $0.ref.client == ref.client && $0.state == "incoming" }) {
+            history.insert(item, at: 0)
+            if history.count > 20 { history.removeLast(history.count - 20) }
+            return
+        }
+        if current?.bridge == ref && (mode == .compact || mode == .detail) {
+            history.insert(item, at: 0)
+            withAnimation(NotchView.morph) { current = item }
+            if mode == .compact { scheduleHide() }
+            return
+        }
+        enqueue([item])   // while the island is open this replaces the peek row too
+    }
+
+    /// A call is ringing from a bridge app: a notification from that app on screen (often the
+    /// app's own "Incoming call" one) makes way so the call pill with its buttons shows.
+    func makeRoomForCall(client: Int) {
+        if let c = current, c.bridge?.client == client, mode == .compact { dismiss() }
+        if peek?.bridge?.client == client { clearPeek() }
+    }
+
+    /// The app took a notification back (e.g. the chat was read elsewhere): it goes away
+    /// everywhere without telling the app anything.
+    func retractBridge(_ ref: BridgeRef) {
+        history.removeAll { $0.bridge == ref }
+        queue.removeAll { $0.bridge == ref }
+        if peek?.bridge == ref { clearPeek() }
+        if current?.bridge == ref && (mode == .compact || mode == .detail) && !replying { dismiss() }
+    }
 
     /// A captured icon arrived for an app that isn't on this Mac: use it in the island.
     func updateIcon(appName: String, _ icon: NSImage) {
@@ -107,6 +152,10 @@ final class NotchModel: ObservableObject {
     var visible: Bool {
         let fsHide = isFullscreen && d.bool(forKey: "hideInFullscreen") && !menuBarRevealed
         if expanded { return !fsHide || d.bool(forKey: "notifInFullscreen") }
+        // A call (ringing or in progress) is as important as a notification: it shows in
+        // fullscreen too, so it can be answered or ended without leaving the app.
+        let a = ActivityCenter.shared
+        if fsHide && d.bool(forKey: "notifInFullscreen") && (a.incomingCall != nil || a.call != nil) { return true }
         return (hasNotch || d.bool(forKey: "showIdleIsland") || ActivityCenter.shared.hasActivity) && !fsHide
     }
 
@@ -148,7 +197,7 @@ final class NotchModel: ObservableObject {
         resetReply()
         // Done in the island -> also close its hidden native banner
         // (Persistent banners never go away by themselves).
-        if let c = current, UserDefaults.standard.bool(forKey: BannerReader.hideKey) {
+        if let c = current, c.bridge == nil, UserDefaults.standard.bool(forKey: BannerReader.hideKey) {
             BannerActions.close(c)
         }
         if queue.isEmpty {
@@ -236,13 +285,30 @@ final class NotchModel: ObservableObject {
     }
 
     func open(_ item: NotifItem) {
-        BannerActions.open(item)
-        removeFromHistory(item.id)
+        if let ref = item.bridge {
+            let bundle = item.bundleID
+            AppBridge.shared.perform("open", ref) { ok, _ in
+                // The app is gone or couldn't do it: at least bring it forward.
+                if !ok, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+                    NSWorkspace.shared.openApplication(at: url, configuration: .init())
+                }
+            }
+        } else {
+            BannerActions.open(item)
+        }
+        history.removeAll { $0.id == item.id }
         dismiss()
     }
 
     func close() {
-        if let c = current { BannerActions.close(c) }
+        if let c = current {
+            if let ref = c.bridge {
+                AppBridge.shared.perform("dismiss", ref)
+                history.removeAll { $0.id == c.id }
+            } else {
+                BannerActions.close(c)
+            }
+        }
         dismiss()
     }
 
@@ -255,6 +321,18 @@ final class NotchModel: ObservableObject {
     func sendReply() {
         guard let item = current, !replyText.trimmingCharacters(in: .whitespaces).isEmpty, !sending else { return }
         sending = true
+        if let ref = item.bridge {
+            AppBridge.shared.perform("reply", ref, text: replyText) { [weak self] ok, err in
+                guard let self else { return }
+                self.sending = false
+                self.replyStatus = ok ? "Sent" : "Could not send: \(err ?? "unknown error")"
+                if ok {
+                    self.history.removeAll { $0.id == item.id }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.dismiss() }
+                }
+            }
+            return
+        }
         BannerActions.reply(item, text: replyText) { [weak self] ok, msg in
             guard let self else { return }
             self.sending = false
@@ -393,6 +471,12 @@ struct NotchView: View {
         return thinkingPresence.sessions.contains(sid)
     }
 
+    /// The call pill is the activity showing, hovered, with buttons to show (bridge calls).
+    private var callPillOpen: Bool {
+        model.mode == .idle && model.hoverIdle && CallPill.hasButtons(activity.call) && activity.incomingCall == nil
+            && activity.hud == nil && activity.flash == nil && !activity.openCodeAttention && activity.recordingStart == nil
+    }
+
     private var width: CGFloat { width(for: model.mode) }
 
     private func width(for mode: IslandMode) -> CGFloat {
@@ -401,7 +485,7 @@ struct NotchView: View {
             guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width + hoverGrowth * 2 }
             let want: CGFloat = activity.incomingCall != nil ? (model.hoverIdle ? 260 : 200) : activity.hud != nil ? 240 : activity.flash != nil ? flashPillWidth
                 : activity.openCodeAttention ? (model.hoverIdle && !OpenCodeClient.shared.permissions.isEmpty ? 400 : 280)
-                : activity.recordingStart != nil ? 220 : activity.call != nil ? 215 : activity.timerActive ? 170
+                : activity.recordingStart != nil ? 220 : activity.call != nil ? CallPill.width(activity.call, hovered: callPillOpen) : activity.timerActive ? 170
                 : activity.openCodeBusy ? (showsThinking ? 340 : openCodePillWidth) : 200
             return max(model.notchSize.width, want) + (activity.burst ? 100 : 0)
         case .compact: return NotchMetrics.compactWidth
@@ -560,7 +644,8 @@ struct NotchView: View {
             ActivityPill(fg: fg, big: activity.burst, hovered: model.hoverIdle)
                 .padding(.horizontal, activity.burst ? 18 : (floating ? idleHeight / 2 : 11))
                 .frame(height: activity.burst ? idleHeight + 26 : idleHeight + (showsThinking ? OCThinking.extraHeight : 0)
-                       + (activity.incomingCall != nil && model.hoverIdle ? IncomingCallPill.hoverExtraHeight : 0))
+                       + (activity.incomingCall != nil && model.hoverIdle ? IncomingCallPill.hoverExtraHeight : 0)
+                       + (callPillOpen ? CallPill.hoverExtraHeight : 0))
         } else if !model.hasNotch {
             HStack(spacing: 7) {
                 if logoSize > 0 {
@@ -1418,6 +1503,7 @@ struct IdleInfo: View {
     @AppStorage("idleShowClock") private var showClock = false
     @AppStorage("idleShowBattery") private var showBattery = false
     @ObservedObject private var battery = BatteryMonitor.shared
+    @ObservedObject private var bridge = AppBridge.shared
 
     var body: some View {
         HStack(spacing: 7) {
@@ -1426,6 +1512,17 @@ struct IdleInfo: View {
                     .font(.system(size: 9, weight: .bold)).monospacedDigit()
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(Capsule().fill(fg.opacity(0.18)))
+            }
+            // Unread chats an app reports over the bridge (e.g. a WhatsApp client).
+            if showCount && bridge.totalUnread > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "bubble.left.fill").font(.system(size: 7.5, weight: .bold))
+                    Text(bridge.totalUnread > 99 ? "99+" : "\(bridge.totalUnread)")
+                }
+                .font(.system(size: 9, weight: .bold)).monospacedDigit()
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background(Capsule().fill(Color(hex: "#30D158").opacity(0.3)))
+                .help("Unread chats")
             }
             if showDate || showClock {
                 TimelineView(.everyMinute) { ctx in

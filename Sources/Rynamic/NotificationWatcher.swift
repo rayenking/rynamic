@@ -16,6 +16,10 @@ struct NotifItem: Identifiable {
     /// Where the app icon sits in the native banner (screen coordinates), for apps not on this Mac.
     var iconRect: CGRect? = nil
     var date = Date()
+    /// Sent over the app bridge: actions go back to the app, not to the native banner.
+    var bridge: BridgeRef? = nil
+    /// The app said this one can be answered from the island (bridge only).
+    var bridgeCanReply = false
 
     /// Chat apps known to support replying from notifications (for notifications from the database).
     static let replyApps: Set<String> = [
@@ -23,7 +27,7 @@ struct NotifItem: Identifiable {
         "org.telegram.desktop", "com.tdesktop.Telegram", "com.hnc.Discord", "com.tinyspeck.slackmacgap",
         "org.whispersystems.signal-desktop", "com.facebook.archon", "com.microsoft.teams2",
     ]
-    var canReply: Bool { bannerCanReply || Self.replyApps.contains(bundleID) }
+    var canReply: Bool { bridge != nil ? bridgeCanReply : bannerCanReply || Self.replyApps.contains(bundleID) }
 }
 
 /// Reads the Notification Center database (read-only) and calls `onNew`
