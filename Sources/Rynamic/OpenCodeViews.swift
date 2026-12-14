@@ -11,7 +11,7 @@ enum OCStyle {
         }
         return Color(hex: IslandColors.defaultCustom)
     }
-    static let green = Color(hex: "#30D158")
+    static var green: Color { IslandColors.green }
     static let red = Color(hex: "#FF453A")
     static let orange = Color(hex: "#FF9F0A")
 

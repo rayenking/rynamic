@@ -22,6 +22,18 @@ enum IslandColors {
         isSantoryu(UserDefaults.standard.string(forKey: modeKey) ?? "") ? santoryuAccent : nil
     }
 
+    /// The app's "good / done / connected" green: the theme's accent (Santoryu moss),
+    /// otherwise a soft sage that reads on light and dark backgrounds.
+    static var green: Color { accent ?? Color(hex: "#6FAE6A") }
+
+    /// Quran highlight color: the theme's accent (Santoryu moss), otherwise a soft sage green,
+    /// deeper on light islands so it stays readable. `fg` is the island's text color.
+    static func quranAccent(fg: Color) -> Color {
+        if let accent { return accent }
+        let dark = (NSColor(fg).usingColorSpace(.sRGB)?.brightnessComponent ?? 1) < 0.5
+        return Color(hex: dark ? "#4F7A42" : "#8CC084")
+    }
+
     /// A status color (system green, red, yellow, blue, orange) in the island's theme:
     /// Santoryu's palette, or a deeper shade on light islands so it stays readable.
     static func themed(_ c: Color, on bg: Color) -> Color {

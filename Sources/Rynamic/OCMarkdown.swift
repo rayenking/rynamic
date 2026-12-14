@@ -306,7 +306,7 @@ struct OCCodeBlock: View {
         switch k {
         case .added:
             if let t = theme.additionTint { return t }
-            return Color(red: 0.36, green: 0.72, blue: 0.36).opacity(theme.isLight ? 0.2 : 0.22)
+            return IslandColors.green.opacity(theme.isLight ? 0.2 : 0.22)
         case .removed:
             if let t = theme.removalTint { return t }
             return Color(red: 0.88, green: 0.36, blue: 0.36).opacity(theme.isLight ? 0.16 : 0.2)

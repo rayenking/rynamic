@@ -13,7 +13,7 @@ struct TimerPicker: View {
     @State private var s = 0
 
     private let orange = Color(hex: "#FF9F0A")
-    private let green = Color(hex: "#30D158")
+    private var green: Color { IslandColors.green }
 
     var body: some View {
         VStack(spacing: 10) {
