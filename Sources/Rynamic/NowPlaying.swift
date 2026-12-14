@@ -42,7 +42,14 @@ final class NowPlaying: ObservableObject {
     }
 
     private func apply(_ info: TrackInfo?) {
-        guard let p = info?.payload, let t = p.title, !t.isEmpty else {
+        // Notification sounds from web apps (a WhatsApp Web wrapper plays a 2 s clip titled
+        // "(67) WhatsApp") register as Now Playing: a clip under 5 s isn't music, skip it.
+        let micros = info?.payload.durationMicros ?? 0
+        let isBlip = micros > 0 && micros < 5_000_000
+        if isBlip, info?.payload.title != title {
+            Log.write("now playing: skipped a \(String(format: "%.1f", micros / 1_000_000)) s clip from \(info?.payload.bundleIdentifier ?? "?")")
+        }
+        guard !isBlip, let p = info?.payload, let t = p.title, !t.isEmpty else {
             withAnimation(NotchView.morph) { title = ""; isPlaying = false }
             return
         }
