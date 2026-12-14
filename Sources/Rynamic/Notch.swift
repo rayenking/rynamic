@@ -395,6 +395,7 @@ struct NotchView: View {
     @ObservedObject var model: NotchModel
     @ObservedObject private var activity = ActivityCenter.shared
     @ObservedObject private var nowPlaying = NowPlaying.shared
+    @ObservedObject private var quran = QuranStore.shared
     @ObservedObject private var thinkingPresence = OCThinking.Presence.shared
     @Environment(\.colorScheme) private var scheme
     @AppStorage(IslandColors.modeKey) private var colorMode = "reverse"
@@ -486,7 +487,8 @@ struct NotchView: View {
             let want: CGFloat = activity.incomingCall != nil ? (model.hoverIdle ? 260 : 200) : activity.hud != nil ? 240 : activity.flash != nil ? flashPillWidth
                 : activity.openCodeAttention ? (model.hoverIdle && !OpenCodeClient.shared.permissions.isEmpty ? 400 : 280)
                 : activity.recordingStart != nil ? 220 : activity.call != nil ? CallPill.width(activity.call, hovered: callPillOpen) : activity.timerActive ? 170
-                : activity.openCodeBusy ? (showsThinking ? 340 : openCodePillWidth) : 200
+                : activity.openCodeBusy ? (showsThinking ? 340 : openCodePillWidth)
+                : activity.quranActive ? QuranPill.width : 200
             return max(model.notchSize.width, want) + (activity.burst ? 100 : 0)
         case .compact: return NotchMetrics.compactWidth
         case .detail: return NotchMetrics.detailWidth
@@ -1459,7 +1461,7 @@ struct BatteryGlyph: View {
     var scale: CGFloat = 1
 
     private var fill: Color {
-        if charging { return Color(hex: "#30D158") }
+        if charging { return IslandColors.green }
         if percent <= 20 { return Color(hex: "#FF453A") }
         return fg
     }
@@ -1521,7 +1523,7 @@ struct IdleInfo: View {
                 }
                 .font(.system(size: 9, weight: .bold)).monospacedDigit()
                 .padding(.horizontal, 5).padding(.vertical, 1)
-                .background(Capsule().fill(Color(hex: "#30D158").opacity(0.3)))
+                .background(Capsule().fill(IslandColors.green.opacity(0.3)))
                 .help("Unread chats")
             }
             if showDate || showClock {
@@ -1554,30 +1556,65 @@ struct IdleInfo: View {
 struct HomeView: View {
     let fg: Color
     @ObservedObject private var np = NowPlaying.shared
+    /// What Home shows: "auto" (music while something plays, otherwise the Quran verse), "music" or "quran".
+    @AppStorage("homeCard") private var homeCard = "auto"
+    /// Picked with the dots; forgotten when the island closes.
+    @State private var chosen: Page?
+
+    enum Page { case music, quran }
+
+    private var page: Page {
+        if let chosen { return chosen }
+        switch homeCard {
+        case "music": return .music
+        case "quran": return .quran
+        default: return np.hasTrack ? .music : .quran
+        }
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        VStack(spacing: 8) {
             Group {
-                if np.hasTrack {
-                    NowPlayingCard(fg: fg)
-                } else {
-                    HStack(spacing: 12) {
-                        RoundedRectangle(cornerRadius: 17, style: .continuous).fill(fg.opacity(0.08))
-                            .frame(width: 76, height: 76)
-                            .overlay(Image(systemName: "music.note").font(.system(size: 24)).foregroundStyle(fg.opacity(0.4)))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Nothing playing").font(.system(size: 13, weight: .semibold))
-                            Text(UserDefaults.standard.bool(forKey: "nowPlaying") ? "Play something in Music, Spotify, or a browser"
-                                 : "Turn on Now Playing in Settings")
-                                .font(.system(size: 11)).foregroundStyle(fg.opacity(0.55))
-                        }
-                    }
+                switch page {
+                case .music: music.transition(NotchView.tabTransition)
+                case .quran: QuranCard(fg: fg).transition(NotchView.tabTransition)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                dot(.music, help: "Now Playing")
+                dot(.quran, help: "Quran")
+            }
         }
         .padding(.vertical, 4)
         .foregroundStyle(fg)
+        .animation(NotchView.morph, value: page)
+    }
+
+    private func dot(_ p: Page, help: String) -> some View {
+        Capsule().fill(fg.opacity(page == p ? 0.7 : 0.2))
+            .frame(width: page == p ? 14 : 6, height: 6)
+            .padding(4).contentShape(Rectangle())
+            .onTapGesture { chosen = p }
+            .help(help)
+    }
+
+    @ViewBuilder private var music: some View {
+        if np.hasTrack {
+            NowPlayingCard(fg: fg)
+        } else {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 17, style: .continuous).fill(fg.opacity(0.08))
+                    .frame(width: 76, height: 76)
+                    .overlay(Image(systemName: "music.note").font(.system(size: 24)).foregroundStyle(fg.opacity(0.4)))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Nothing playing").font(.system(size: 13, weight: .semibold))
+                    Text(UserDefaults.standard.bool(forKey: "nowPlaying") ? "Play something in Music, Spotify, or a browser"
+                         : "Turn on Now Playing in Settings")
+                        .font(.system(size: 11)).foregroundStyle(fg.opacity(0.55))
+                }
+            }
+        }
     }
 }
 

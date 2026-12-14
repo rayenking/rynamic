@@ -81,7 +81,15 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 - Everything is configurable inside the island itself (gear tab).
 
 **Tabs**
-- **Home**: Now Playing (artwork, controls, seek bar).
+- **Home**: Now Playing (artwork, controls, seek bar) and a Quran card; switch with the
+  dots, or let it show music while something plays and the Quran otherwise.
+- **Quran** (on Home): a verse of the day (every day, random or in order), and a reader
+  with surah search (by name, number or meaning, typos allowed), bookmarks and
+  "Continue reading". Recitation from 16 reciters, played as one file per surah so
+  verses read together aren't cut. The word being read is highlighted (word by word or
+  letter by letter) and shows in the idle island while it plays. Arabic font (System,
+  Amiri Quran, Scheherazade, Noto Naskh, or LPMQ when installed) and size are
+  adjustable. Each surah is downloaded once and kept for offline reading.
 - **Calendar**: this week and upcoming events.
 - **Mirror**: camera mirror that turns on while the tab is open.
 - **Shelf**: drop files on the island to hold them, drag them out later, or send them
@@ -373,6 +381,12 @@ records the top of the screen. Both need Screen Recording permission for Rynamic
 ## License
 
 Rynamic is released under the [MIT License](LICENSE).
+
+Quran data: text and Indonesian translation from [equran.id](https://equran.id);
+recitations and word timings from [Quran.com](https://quran.com) (and equran.id for some
+reciters). Nothing is bundled: Rynamic downloads what you open. The optional Arabic fonts
+(Amiri Quran, Scheherazade New, Noto Naskh Arabic) are SIL Open Font License fonts,
+downloaded from the Google Fonts repository when picked.
 
 Third-party code:
 - [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) by Jonas van den

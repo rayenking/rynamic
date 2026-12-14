@@ -191,7 +191,7 @@ private struct AppsTab: View {
                     Text(app.styleName)
                         .font(.caption)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(app.style == 0 ? Color.green.opacity(0.2) : Color.secondary.opacity(0.15)))
+                        .background(Capsule().fill(app.style == 0 ? IslandColors.green.opacity(0.2) : Color.secondary.opacity(0.15)))
                         .help("Style from the macOS settings file (may be inaccurate on macOS 26)")
                     Button("Configure") { NCPrefs.openSettings(for: app.bundleID) }
                 }
@@ -231,7 +231,7 @@ private struct ConnectedApps: View {
                         Text("\(n) unread").font(.caption).foregroundStyle(.secondary)
                     }
                     HStack(spacing: 4) {
-                        Circle().fill(Color.green).frame(width: 7, height: 7)
+                        Circle().fill(IslandColors.green).frame(width: 7, height: 7)
                         Text("Connected").font(.caption)
                     }
                     .help("Since \(c.connectedAt.formatted(date: .omitted, time: .shortened)) · \(c.capabilities.joined(separator: ", "))")
@@ -268,6 +268,12 @@ private struct IslandTab: View {
     @AppStorage("notifInFullscreen") private var notifInFullscreen = true
     @AppStorage("nowPlaying") private var nowPlaying = true
     @AppStorage("nowPlayingPill") private var nowPlayingPill = true
+    @AppStorage("homeCard") private var homeCard = "auto"
+    @AppStorage("quranMode") private var quranMode = "daily"
+    @AppStorage("quranReciter") private var quranReciter = "qc7"
+    @AppStorage("quranHighlight") private var quranHighlight = "word"
+    @AppStorage("quranFont") private var quranFont = "system"
+    @AppStorage("quranLatin") private var quranLatin = true
     @AppStorage("homeCalendar") private var homeCalendar = true
     @AppStorage("homeMirror") private var homeMirror = true
     @AppStorage("tabHome") private var tabHome = true
@@ -356,9 +362,44 @@ private struct IslandTab: View {
                 }
             }
             Section("Home") {
+                Picker("Home shows", selection: $homeCard) {
+                    Text("Automatic").tag("auto")
+                    Text("Now Playing").tag("music")
+                    Text("Quran").tag("quran")
+                }
                 Toggle("Now Playing", isOn: $nowPlaying)
                 Toggle("Show music in the idle island", isOn: $nowPlayingPill)
                     .disabled(!nowPlaying).padding(.leading, 16)
+            }
+            Section {
+                Picker("New verse", selection: $quranMode) {
+                    Text("Every day").tag("daily")
+                    Text("Random each day").tag("random")
+                    Text("In order").tag("order")
+                }
+                .onChange(of: quranMode) { _, _ in QuranStore.shared.modeChanged() }
+                Picker("Reciter", selection: $quranReciter) {
+                    ForEach(QuranStore.reciters, id: \.id) { r in
+                        Text(r.qc == nil ? "\(r.name) (no highlight)" : r.name).tag(r.id)
+                    }
+                }
+                .onChange(of: quranReciter) { _, _ in QuranStore.shared.recitationChanged() }
+                Picker("Highlight while reciting", selection: $quranHighlight) {
+                    Text("Off").tag("off")
+                    Text("Word by word").tag("word")
+                    Text("Letter by letter").tag("letter")
+                }
+                .onChange(of: quranHighlight) { _, _ in QuranStore.shared.recitationChanged() }
+                Picker("Arabic font", selection: Binding(get: { quranFont }, set: { QuranFonts.shared.select($0) })) {
+                    ForEach(QuranFonts.choices.filter { $0.id != "lpmq" || QuranFonts.installedLPMQ != nil }, id: \.id) { c in
+                        Text(c.name).tag(c.id)
+                    }
+                }
+                Toggle("Show transliteration", isOn: $quranLatin)
+            } header: {
+                Text("Quran")
+            } footer: {
+                Text("Automatic shows music while something plays, otherwise the Quran verse; switch with the dots under the card. Text and Indonesian translation come from equran.id, recitations and word timings from Quran.com (equran.id for the reciters without highlight); Arabic fonts other than System are SIL OFL fonts downloaded from Google Fonts when picked; each surah is downloaded once and kept for offline use.")
             }
             Section {
                 Toggle("Home", isOn: $tabHome)
@@ -503,7 +544,7 @@ private struct StatusIcon: View {
     let ok: Bool
     var body: some View {
         Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-            .foregroundStyle(ok ? .green : .orange)
+            .foregroundStyle(ok ? IslandColors.green : .orange)
     }
 }
 
@@ -630,7 +671,7 @@ private struct ClaudeCodeSetupRow: View {
     var body: some View {
         HStack {
             Image(systemName: ClaudeCodeBackend.binaryPath != nil ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .foregroundStyle(ClaudeCodeBackend.binaryPath != nil ? .green : .red)
+                .foregroundStyle(ClaudeCodeBackend.binaryPath != nil ? IslandColors.green : .red)
             VStack(alignment: .leading, spacing: 2) {
                 Text(ClaudeCodeBackend.binaryPath != nil ? "Claude Code found" : "Claude Code is not installed")
                 Text(ClaudeCodeBackend.binaryPath.map { (version.map { "\($0) · " } ?? "") + $0 } ?? "Install it, sign in once in Terminal, then come back.")

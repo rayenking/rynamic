@@ -52,7 +52,9 @@ final class ActivityCenter: ObservableObject {
     /// A call app is using the microphone ("laCall" setting).
     var call: CallMonitor.Call? { CallMonitor.shared.call }
     var incomingCall: CallMonitor.Incoming? { d.bool(forKey: "laCall") ? CallMonitor.shared.incoming : nil }
-    var hasActivity: Bool { hud != nil || flash != nil || recordingStart != nil || call != nil || incomingCall != nil || timerActive || openCodeBusy || openCodeAttention || musicActive }
+    /// Rynamic itself is reciting the Quran (Home card / reader).
+    var quranActive: Bool { QuranStore.shared.playing != nil }
+    var hasActivity: Bool { hud != nil || flash != nil || recordingStart != nil || call != nil || incomingCall != nil || timerActive || openCodeBusy || openCodeAttention || quranActive || musicActive }
 
     /// A call started, ended or was muted: refresh the pill (pop when it starts).
     func callChanged() {
@@ -476,6 +478,7 @@ struct ActivityPill: View {
     var hovered = false
     @ObservedObject var center = ActivityCenter.shared
     @ObservedObject private var np = NowPlaying.shared
+    @ObservedObject private var quran = QuranStore.shared
 
     private var k: CGFloat { big ? 1.55 : 1 }
     private let orange = Color(hex: "#FF9F0A")
@@ -489,6 +492,7 @@ struct ActivityPill: View {
         if center.recordingStart != nil { return "rec" }
         if center.timerActive { return "timer" }
         if center.openCodeBusy { return "oc" }
+        if center.quranActive { return "quran" }
         if center.musicActive { return "music" }
         return "none"
     }
@@ -554,6 +558,8 @@ struct ActivityPill: View {
                 }
             } else if center.openCodeBusy {
                 OCPillContent(fg: fg, k: k, hovered: hovered)
+            } else if let r = quran.playing {
+                QuranPill(ref: r, fg: fg, k: k, hovered: hovered)
             } else if center.musicActive {
                 // Music: only when nothing else is running.
                 HStack(spacing: 7 * k) {
@@ -702,7 +708,7 @@ struct CallPill: View {
     let fg: Color
     let k: CGFloat
     var hovered = false
-    private let green = Color(hex: "#30D158")
+    private var green: Color { IslandColors.green }
     private let red = Color(hex: "#FF453A")
     static let hoverExtraHeight: CGFloat = 36
 
@@ -798,11 +804,11 @@ struct IncomingCallPill: View {
                     circle("phone.down.fill", Color(hex: "#FF453A"), help: "Decline") { CallMonitor.shared.decline() }
                 }
                 if call.canAnswer {
-                    circle("phone.fill", Color(hex: "#30D158"), help: "Accept") { CallMonitor.shared.answer() }
+                    circle("phone.fill", IslandColors.green, help: "Accept") { CallMonitor.shared.answer() }
                 }
             } else {
                 Image(systemName: "phone.fill").font(.system(size: 10 * k, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#30D158"))
+                    .foregroundStyle(IslandColors.green)
                     .symbolEffect(.pulse, options: .repeating)
             }
         }
@@ -815,6 +821,62 @@ struct IncomingCallPill: View {
                 .frame(width: 30 * k, height: 30 * k)
                 .background(Circle().fill(color))
                 .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// Idle pill while Rynamic recites the Quran: the word being read, like a subtitle.
+struct QuranPill: View {
+    let ref: QuranRef
+    let fg: Color
+    let k: CGFloat
+    var hovered = false
+    @ObservedObject private var quran = QuranStore.shared
+
+    static let width: CGFloat = 230
+
+    private var word: String? {
+        guard let i = quran.activeWord, let a = quran.ayah(ref) else { return nil }
+        let words = QuranStore.words(a.teksArab)
+        return i < words.count ? String(words[i]) : nil
+    }
+
+    var body: some View {
+        HStack(spacing: 7 * k) {
+            Image(systemName: "book.fill").font(.system(size: 10 * k, weight: .semibold)).foregroundStyle(IslandColors.quranAccent(fg: fg))
+            Group {
+                if let word, quran.isPlaying {
+                    Text(word).font(QuranFonts.shared.font(size: 14 * k))
+                        .foregroundStyle(fg)
+                        .id(word + "\(quran.activeWord ?? 0)")
+                        .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
+                                                removal: .move(edge: .trailing).combined(with: .opacity)))
+                } else {
+                    Text("\(QuranStore.name(ref.surah)) · \(ref.ayah)").foregroundStyle(fg.opacity(0.75))
+                }
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .animation(.easeOut(duration: 0.18), value: quran.activeWord)
+            if hovered || !quran.isPlaying {
+                // Hover (or paused): pause / resume and stop.
+                HStack(spacing: 2) {
+                    pillButton(quran.isPlaying ? "pause.fill" : "play.fill", help: quran.isPlaying ? "Pause" : "Resume") { quran.pauseResume() }
+                    pillButton("stop.fill", help: "Stop reciting") { quran.stop() }
+                }
+            } else {
+                Equalizer(color: IslandColors.quranAccent(fg: fg), playing: quran.isPlaying).scaleEffect(k)
+            }
+        }
+    }
+
+    private func pillButton(_ symbol: String, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 9 * k, weight: .bold)).foregroundStyle(IslandColors.quranAccent(fg: fg))
+                .frame(width: 18 * k, height: 18 * k).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)

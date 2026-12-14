@@ -49,7 +49,9 @@ final class NowPlaying: ObservableObject {
         if isBlip, info?.payload.title != title {
             Log.write("now playing: skipped a \(String(format: "%.1f", micros / 1_000_000)) s clip from \(info?.payload.bundleIdentifier ?? "?")")
         }
-        guard !isBlip, let p = info?.payload, let t = p.title, !t.isEmpty else {
+        // Rynamic's own Quran recitation isn't "music playing" either.
+        let isOwn = info?.payload.bundleIdentifier == Bundle.main.bundleIdentifier
+        guard !isBlip, !isOwn, let p = info?.payload, let t = p.title, !t.isEmpty else {
             withAnimation(NotchView.morph) { title = ""; isPlaying = false }
             return
         }
