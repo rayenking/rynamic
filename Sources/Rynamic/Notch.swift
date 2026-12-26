@@ -489,13 +489,19 @@ struct NotchView: View {
             && activity.hud == nil && activity.flash == nil && !activity.openCodeAttention && activity.recordingStart == nil
     }
 
+    /// The timer is the activity in the pill (same order as ActivityPill).
+    private var timerPillShown: Bool {
+        activity.timerActive && activity.incomingCall == nil && activity.hud == nil && activity.flash == nil
+            && !activity.openCodeAttention && activity.recordingStart == nil && activity.call == nil
+    }
+
     private var width: CGFloat { width(for: model.mode) }
 
     private func width(for mode: IslandMode) -> CGFloat {
         switch mode {
         case .idle:
             guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width + hoverGrowth * 2 }
-            let want: CGFloat = activity.incomingCall != nil ? (model.hoverIdle ? 260 : 200) : activity.hud != nil ? 240 : activity.flash != nil ? flashPillWidth
+            let want: CGFloat = activity.incomingCall != nil ? (model.hoverIdle ? 260 : 200) : activity.hud != nil ? 200 : activity.flash != nil ? flashPillWidth
                 : activity.openCodeAttention ? (model.hoverIdle && !OpenCodeClient.shared.permissions.isEmpty ? 400 : 280)
                 : activity.recordingStart != nil ? 220 : activity.call != nil ? CallPill.width(activity.call, hovered: callPillOpen) : activity.timerActive ? 170
                 : activity.openCodeBusy ? (showsThinking ? 340 : openCodePillWidth)
@@ -526,9 +532,10 @@ struct NotchView: View {
         let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         func w(_ t: String) -> CGFloat { t.isEmpty ? 0 : ceil((t as NSString).size(withAttributes: [.font: font]).width) }
         let pad = floating ? idleHeight / 2 : 11
-        // icon + gap + title + gap before the right side + ring + detail
-        let right = (f.ring != nil ? 13 + 7 : 0) + w(f.detail) + (f.detailSymbol != nil ? 14 : 0)
-        return min(300, max(150, pad * 2 + 14 + 7 + w(f.title) + 18 + right))
+        // icon + gap + title + gap before the right side + battery + detail
+        let battery: CGFloat = f.motion.showsBattery ? 24 + 7 : 0
+        let right = battery + w(f.detail) + (f.detailSymbol != nil ? 14 : 0)
+        return min(300, max(150, pad * 2 + 17 + 7 + w(f.title) + 23 + right))
     }
 
     /// Busy OpenCode pill hugs its label instead of a fixed width.
@@ -655,11 +662,25 @@ struct NotchView: View {
     /// Only on Macs without a notch; on notched Macs the middle is covered by the camera.
     @ViewBuilder private var idleContent: some View {
         if !model.hasNotch && activity.hasActivity {
-            ActivityPill(fg: fg, big: activity.burst, hovered: model.hoverIdle)
+            ActivityPill(fg: fg, big: activity.burst, hovered: model.hoverIdle, bg: bg)
                 .padding(.horizontal, activity.burst ? 18 : (floating ? idleHeight / 2 : 11))
                 .frame(height: activity.burst ? idleHeight + 26 : idleHeight + (showsThinking ? OCThinking.extraHeight : 0)
                        + (activity.incomingCall != nil && model.hoverIdle ? IncomingCallPill.hoverExtraHeight : 0)
                        + (callPillOpen ? CallPill.hoverExtraHeight : 0))
+                .background {
+                    if let f = activity.flash, activity.incomingCall == nil, activity.hud == nil {
+                        FlashClock(flash: f) { FlashWash(scene: $0, tint: f.tint(fg: fg, bg: bg), bg: bg) }
+                            .id(f.id).transition(.opacity)
+                    } else if activity.incomingCall == nil, let h = activity.hud {
+                        LevelWash(value: h.level, tint: h.tint(bg: bg)).id(h.kind).transition(.opacity)
+                    } else if timerPillShown {
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            LevelWash(value: activity.timerTotal > 0 ? activity.timerLeft(at: ctx.date) / activity.timerTotal : 0,
+                                      tint: Color(hex: "#FF9F0A"), strength: 0.8, calm: true)
+                        }
+                        .transition(.opacity)
+                    }
+                }
         } else if !model.hasNotch {
             HStack(spacing: 7) {
                 if logoSize > 0 {
@@ -675,6 +696,7 @@ struct NotchView: View {
             }
             .padding(.horizontal, floating ? idleHeight / 2 : 11)
             .frame(height: idleHeight)
+            .background { IdleWash(fg: fg, bg: bg, hovered: model.hoverIdle && model.mode == .idle) }
         }
     }
 
@@ -966,9 +988,10 @@ struct NotchView: View {
                 }
             }
             if showHeaderControls {
-                SystemControls(fg: fg, active: $controlsOpen, hovering: model.hoverIdle)
+                SystemControls(fg: fg, bg: bg, active: $controlsOpen, hovering: model.hoverIdle,
+                               bleed: EdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18))
             }
-            BatteryBadge(fg: fg, bg: bg).padding(.leading, 4)
+            if !controlsOpen { BatteryBadge(fg: fg, bg: bg).padding(.leading, 4).transition(.opacity) }
         }
         .padding(.horizontal, 4)
     }
@@ -1510,9 +1533,14 @@ struct BatteryGlyph: View {
     let fg: Color
     let bg: Color
     var scale: CGFloat = 1
+    /// Instead of the usual charging / red / text color.
+    var tint: Color? = nil
+    var boltScale: CGFloat = 1
+    @AppStorage(ChargeColor.key) private var chargeColor = ChargeColor.standard.rawValue
 
     private var fill: Color {
-        if charging { return IslandColors.green }
+        if let tint { return tint }
+        if charging { return (ChargeColor(rawValue: chargeColor) ?? .standard).color(fg: fg, bg: bg) }
         if percent <= 20 { return Color(hex: "#FF453A") }
         return fg
     }
@@ -1541,10 +1569,10 @@ struct BatteryGlyph: View {
                     // Cut the bolt's outline out of the body, so it reads on any island color.
                     ForEach(0..<8, id: \.self) { i in
                         let angle = Double(i) * .pi / 4
-                        bolt.offset(x: cos(angle) * gap, y: sin(angle) * gap)
+                        bolt.scaleEffect(boltScale).offset(x: cos(angle) * gap, y: sin(angle) * gap)
                     }
                     .blendMode(.destinationOut)
-                    bolt.foregroundStyle(fg)
+                    bolt.scaleEffect(boltScale).foregroundStyle(fg)
                 }
             }
             .frame(width: w, height: h)
@@ -1570,6 +1598,7 @@ struct BatteryGlyph: View {
                         .font(.system(size: 7.5 * scale, weight: .black))
                         .foregroundStyle(fg)
                         .shadow(color: bg.opacity(0.9), radius: 0.6)
+                        .scaleEffect(boltScale)
                         .frame(maxWidth: .infinity)
                 }
             }

@@ -8,7 +8,7 @@ import AppKit
 ///       $.NSDistributedNotificationCenter.defaultCenter
 ///         .postNotificationNameObjectUserInfoDeliverImmediately("dev.rynamic.demo", "open:home", $(), true)'
 ///
-/// Commands: seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, ocform[:off], timer:<seconds>, stoptimer, charging, volume,
+/// Commands: seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, ocform[:off], timer:<seconds>, stoptimer, charging, flash:<kind>, volume,
 /// shoot:<path> (captures the island window; needs Screen Recording).
 enum DemoMode {
     static let isOn = CommandLine.arguments.contains("--demo")
@@ -111,8 +111,22 @@ enum DemoMode {
         case "stoptimer":
             ActivityCenter.shared.stopTimer()
         case "charging":
-            ActivityCenter.shared.show(.init(symbol: "bolt.fill", color: .init(hex: "#30D158"),
-                                             title: "Charging", detail: "82%", ring: 0.82), seconds: 6)
+            ActivityCenter.shared.show(.battery(.charging, percent: 82), seconds: 6)
+        case "flash":
+            // flash:full|unplugged|low|lowpower|caps|device|timer|unlock
+            let f: ActivityCenter.Flash = switch parts.dropFirst().first ?? "" {
+            case "full": .battery(.full, percent: 100)
+            case "unplugged": .battery(.unplugged, percent: 82)
+            case "low": .battery(.low, percent: 10)
+            case "lowpower": .lowPower(true)
+            case "caps": .init(symbol: "capslock.fill", color: .init(hex: "#30D158"), title: "Caps Lock", detail: "",
+                               detailSymbol: "lock.fill", detailFrom: "lock.open.fill")
+            case "device": .init(symbol: "airpods", color: .init(hex: "#0A84FF"), title: "AirPods", detail: "Connected")
+            case "timer": .init(symbol: "timer", color: .init(hex: "#FF9F0A"), title: "Timer done", detail: "5:00", motion: .beat)
+            case "unlock": .init(symbol: "lock.open.fill", color: .primary, title: "Unlocked", detail: "")
+            default: .battery(.charging, percent: 82)
+            }
+            ActivityCenter.shared.show(f, seconds: 3.4)
         case "volume":
             ActivityCenter.shared.showHUD(.init(kind: .volume, value: 0.6, muted: false))
         case "backdrop":

@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             BannerReader.cleanupKey: 15,
             "historyMinutes": 1,
             "laCharging": true,
+            ChargeColor.key: ChargeColor.standard.rawValue,
             "laDevice": true,
             "laUnlock": true,
             "laUnplug": true,

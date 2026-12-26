@@ -701,7 +701,7 @@ final class ClaudeCodeBackend {
             ActivityCenter.shared.show(ActivityCenter.Flash(
                 symbol: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
                 color: ok ? Color(hex: "#30D158") : Color(hex: "#FF453A"),
-                title: ok ? "Done" : "Failed", detail: String(title.prefix(28))), seconds: 4)
+                title: ok ? "Done" : "Failed", detail: String(title.prefix(28)), motion: ok ? .fill : .beat), seconds: 4)
         }
         ActivityCenter.shared.openCodeChanged()
     }

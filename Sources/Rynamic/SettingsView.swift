@@ -288,6 +288,7 @@ private struct IslandTab: View {
     @AppStorage("swipeVolumeReverse") private var swipeVolumeReverse = false
     @AppStorage("hudReplaceSystem") private var hudReplaceSystem = false
     @AppStorage("laCharging") private var laCharging = true
+    @AppStorage(ChargeColor.key) private var chargeColor = ChargeColor.standard.rawValue
     @AppStorage("laDevice") private var laDevice = true
     @AppStorage("laUnlock") private var laUnlock = true
     @AppStorage("laUnplug") private var laUnplug = true
@@ -422,6 +423,10 @@ private struct IslandTab: View {
                 Toggle("Charging", isOn: $laCharging)
                 Toggle("Charger unplugged", isOn: $laUnplug)
                 Toggle("Fully charged", isOn: $laFullCharge)
+                Picker("Charging color", selection: $chargeColor) {
+                    ForEach(ChargeColor.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }
+                .disabled(!laCharging && !laFullCharge)
                 Toggle("Low battery (20%, 10%, 5%)", isOn: $laLowBattery)
                 Toggle("Low Power Mode on / off", isOn: $laLowPower)
                 Toggle("Audio device connected / disconnected", isOn: $laDevice)

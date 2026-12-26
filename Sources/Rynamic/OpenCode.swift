@@ -1332,7 +1332,8 @@ final class OpenCodeClient: ObservableObject {
                     symbol: ok ? "checkmark.circle.fill" : interrupted ? "stop.circle.fill" : "exclamationmark.triangle.fill",
                     color: ok ? Color(hex: "#30D158") : interrupted ? .primary : Color(hex: "#FF453A"),
                     title: ok ? "Done" : interrupted ? "Stopped" : "Failed",
-                    detail: String(title.prefix(28))), seconds: 4)
+                    detail: String(title.prefix(28)),
+                    motion: ok ? .fill : interrupted ? .drain : .beat), seconds: 4)
             }
             ActivityCenter.shared.openCodeChanged()
         case "session.tool.input.started":

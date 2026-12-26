@@ -14,11 +14,15 @@ final class ActivityCenter: ObservableObject {
         let color: Color
         let title: String
         let detail: String
-        var ring: Double? = nil
         /// A symbol on the right instead of the detail text (Caps Lock's padlock).
         var detailSymbol: String? = nil
         /// Animate the right symbol from this one (the padlock closing or opening).
         var detailFrom: String? = nil
+        /// How it moves (see FlashMotion.swift).
+        var motion: FlashMotion = .fill
+        /// Battery level, for the battery alerts.
+        var percent = 0
+        let start = Date()
     }
 
     // Timer
@@ -117,8 +121,7 @@ final class ActivityCenter: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self, self.d.bool(forKey: "laCharging"), let p = BatteryMonitor.shared.percent else { return }
-                self.show(Flash(symbol: "bolt.fill", color: Color(hex: "#30D158"), title: "Charging",
-                                detail: "\(p)%", ring: Double(p) / 100))
+                self.show(.battery(.charging, percent: p), seconds: 3.4)
             }
             .store(in: &cancellables)
 
@@ -183,7 +186,7 @@ final class ActivityCenter: ObservableObject {
         guard transport != kAudioDeviceTransportTypeBuiltIn else {
             if wasExternal {
                 show(Flash(symbol: Self.deviceSymbol(oldName, bluetooth: true), color: .primary,
-                           title: oldName, detail: "Disconnected"), seconds: 2.2)
+                           title: oldName, detail: "Disconnected", motion: .drain), seconds: 2.2)
             }
             return
         }
@@ -221,8 +224,7 @@ final class ActivityCenter: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self, self.d.bool(forKey: "laUnplug"), let p = BatteryMonitor.shared.percent else { return }
-                self.show(Flash(symbol: Self.batterySymbol(p), color: p <= 20 ? Color(hex: "#FF453A") : .primary,
-                                title: "On battery", detail: "\(p)%", ring: Double(p) / 100), seconds: 2.4)
+                self.show(.battery(.unplugged, percent: p), seconds: 2.4)
             }
             .store(in: &cancellables)
 
@@ -236,12 +238,10 @@ final class ActivityCenter: ObservableObject {
                 guard let last = self.lastPercent else { return }
                 let charging = BatteryMonitor.shared.charging
                 if charging, p >= 100, last < 100, self.d.bool(forKey: "laFullCharge") {
-                    self.show(Flash(symbol: "battery.100.bolt", color: Color(hex: "#30D158"),
-                                    title: "Fully charged", detail: "100%", ring: 1))
+                    self.show(.battery(.full, percent: 100), seconds: 3.4)
                 } else if !charging, self.d.bool(forKey: "laLowBattery"),
                           let level = [20, 10, 5].first(where: { last > $0 && p <= $0 }) {
-                    self.show(Flash(symbol: "battery.25", color: Color(hex: "#FF453A"),
-                                    title: "Low battery", detail: "\(p)%", ring: Double(p) / 100), seconds: level <= 10 ? 4 : 3)
+                    self.show(.battery(.low, percent: p), seconds: level <= 10 ? 4 : 3)
                 }
             }
             .store(in: &cancellables)
@@ -251,8 +251,7 @@ final class ActivityCenter: ObservableObject {
                                                queue: .main) { [weak self] _ in
             guard let self, self.d.bool(forKey: "laLowPower") else { return }
             let on = ProcessInfo.processInfo.isLowPowerModeEnabled
-            self.show(Flash(symbol: on ? "leaf.fill" : "leaf", color: on ? Color(hex: "#FFD60A") : .primary,
-                            title: "Low Power Mode", detail: on ? "On" : "Off"), seconds: 2)
+            self.show(.lowPower(on), seconds: 2.4)
         }
 
         // Caps Lock (polled: needs no permission).
@@ -266,7 +265,8 @@ final class ActivityCenter: ObservableObject {
             self.show(Flash(symbol: on ? "capslock.fill" : "capslock", color: on ? Color(hex: "#30D158") : .primary,
                             title: "Caps Lock", detail: "",
                             detailSymbol: on ? "lock.fill" : "lock.open.fill",
-                            detailFrom: on ? "lock.open.fill" : "lock.fill"), seconds: 1.4)
+                            detailFrom: on ? "lock.open.fill" : "lock.fill",
+                            motion: on ? .fill : .drain), seconds: 1.4)
         }
 
         // A game came to the front (macOS turns on Game Mode for games in full screen).
@@ -286,10 +286,6 @@ final class ActivityCenter: ObservableObject {
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             if app?.bundleIdentifier == self?.lastGame { self?.lastGame = nil }
         }
-    }
-
-    private static func batterySymbol(_ p: Int) -> String {
-        p <= 12 ? "battery.0" : p <= 37 ? "battery.25" : p <= 62 ? "battery.50" : p <= 87 ? "battery.75" : "battery.100"
     }
 
     // Mute / unmute of the current output device.
@@ -315,7 +311,7 @@ final class ActivityCenter: ObservableObject {
         hudWork?.cancel()
         hud = nil
         show(Flash(symbol: m ? "speaker.slash.fill" : "speaker.wave.2.fill", color: m ? Color(hex: "#FF453A") : .primary,
-                   title: m ? "Muted" : "Unmuted", detail: ""), seconds: 1.5)
+                   title: m ? "Muted" : "Unmuted", detail: "", motion: m ? .drain : .fill), seconds: 1.5)
     }
 
     static func isMuted(_ dev: AudioDeviceID) -> Bool {
@@ -400,7 +396,7 @@ final class ActivityCenter: ObservableObject {
                 withAnimation(NotchView.morph) { self.timerEnd = nil }
                 NSSound(named: "Glass")?.play()
                 self.show(Flash(symbol: "timer", color: Color(hex: "#FF9F0A"), title: "Timer done",
-                                detail: Self.format(self.timerTotal)), seconds: 6)
+                                detail: Self.format(self.timerTotal), motion: .beat), seconds: 6)
             }
         }
     }
@@ -441,7 +437,7 @@ final class ActivityCenter: ObservableObject {
                 } else {
                     Log.write("screen recording failed (Screen Recording permission?)")
                     self.show(Flash(symbol: "exclamationmark.triangle.fill", color: Color(hex: "#FF453A"),
-                                    title: "Recording failed", detail: "Check access"), seconds: 4)
+                                    title: "Recording failed", detail: "Check access", motion: .beat), seconds: 4)
                 }
             }
         }
@@ -482,6 +478,7 @@ struct ActivityPill: View {
 
     private var k: CGFloat { big ? 1.55 : 1 }
     private let orange = Color(hex: "#FF9F0A")
+    let bg: Color
 
     /// Which activity is showing. A new one replaces the old: the old content leaves quickly
     /// before the new one fades in, so two activities never overlap mid-change.
@@ -517,7 +514,7 @@ struct ActivityPill: View {
             } else if let h = center.hud {
                 HUDBar(fg: fg, hud: h, big: big)
             } else if let f = center.flash {
-                FlashContent(flash: f, fg: fg, k: k).id(f.id)
+                FlashClock(flash: f) { FlashRow(flash: f, scene: $0, fg: fg, bg: bg, k: k) }.id(f.id)
             } else if center.openCodeAttention {
                 OCPillContent(fg: fg, k: k, hovered: hovered)
             } else if let start = center.recordingStart {
@@ -642,60 +639,6 @@ struct Ring: View {
             Circle().stroke(color.opacity(0.25), lineWidth: width)
             Circle().trim(from: 0, to: value).stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-        }
-    }
-}
-
-/// A short status flash (Caps Lock, Focus, charging…): the icon pops in with a bounce,
-/// the title slides in, then the state on the right; colors follow the island's theme.
-private struct FlashContent: View {
-    let flash: ActivityCenter.Flash
-    let fg: Color
-    let k: CGFloat
-    @State private var shown = false
-    @State private var bounce = 0
-    @State private var detailIcon: String?
-    @AppStorage(IslandColors.modeKey) private var colorMode = "reverse"
-
-    private var bg: Color {
-        let d = UserDefaults.standard
-        return IslandColors.background(mode: colorMode, custom: d.string(forKey: IslandColors.customKey) ?? "",
-                                       dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
-    }
-    private var tint: Color { flash.color == .primary ? fg : IslandColors.themed(flash.color, on: bg) }
-
-    var body: some View {
-        HStack(spacing: 7 * k) {
-            Image(systemName: flash.symbol)
-                .foregroundStyle(tint)
-                .symbolEffect(.bounce, value: bounce)
-                .scaleEffect(shown ? 1 : 0.4)
-                .opacity(shown ? 1 : 0)
-            Text(flash.title).lineLimit(1)
-                .opacity(shown ? 1 : 0)
-                .offset(x: shown ? 0 : -6)
-            Spacer(minLength: 6)
-            HStack(spacing: 7 * k) {
-                if let r = flash.ring { Ring(value: r, color: tint, width: 2 * k).frame(width: 13 * k, height: 13 * k) }
-                if !flash.detail.isEmpty { Text(flash.detail).foregroundStyle(tint) }
-                if let s = detailIcon ?? flash.detailSymbol {
-                    Image(systemName: s).foregroundStyle(tint)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-            }
-            .opacity(shown ? 1 : 0)
-            .offset(x: shown ? 0 : 8)
-        }
-        .onAppear {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { shown = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { bounce += 1 }
-            // The padlock starts in the old state and snaps to the new one.
-            if let from = flash.detailFrom {
-                detailIcon = from
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { detailIcon = flash.detailSymbol }
-                }
-            }
         }
     }
 }

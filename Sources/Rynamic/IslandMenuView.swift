@@ -77,14 +77,17 @@ struct IslandMenuView: View {
 }
 
 /// Volume and brightness icons next to the battery in the open island.
-/// Click an icon to slide out its slider; scroll over an icon to adjust.
+/// Click an icon and the whole island becomes its slider; scroll over an icon to adjust.
 struct SystemControls: View {
     let fg: Color
+    let bg: Color
     /// True while a slider is out: the island shows only this row.
     @Binding var active: Bool
     /// The cursor is over the island: an open slider stays until it leaves.
     var hovering = false
-    private enum Which { case volume, brightness }
+    /// From this row to the island's edges, so the slider covers all of it.
+    var bleed = EdgeInsets()
+    private typealias Which = ActivityCenter.HUD.Kind
     @State private var open: Which? { didSet { active = open != nil } }
     @State private var volume: Double = 0
     @State private var muted = false
@@ -106,12 +109,17 @@ struct SystemControls: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            control(.volume, symbol: muted || volume == 0 ? "speaker.slash.fill"
-                    : volume < 0.34 ? "speaker.wave.1.fill" : volume < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill",
-                    value: volumeBinding)
-            if brightness != nil {
-                control(.brightness, symbol: (brightness ?? 0) < 0.5 ? "sun.min.fill" : "sun.max.fill",
-                        value: brightnessBinding)
+            // The open one comes first; the other stays on the right to switch to.
+            ForEach(shown, id: \.self) { control($0) }
+        }
+        .background {
+            if let open {
+                slider(open)
+                    .padding(EdgeInsets(top: -bleed.top, leading: -bleed.leading, bottom: -bleed.bottom, trailing: -bleed.trailing))
+                    .id(open)
+                    // Wait for the island to shrink around the row.
+                    .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
+                                            removal: .opacity.animation(.easeOut(duration: 0.1))))
             }
         }
         .onAppear(perform: load)
@@ -132,30 +140,47 @@ struct SystemControls: View {
         brightness = hud.brightness().map(Double.init)
     }
 
-    private func control(_ which: Which, symbol: String, value: Binding<Double>) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
+    private var shown: [Which] {
+        guard brightness != nil else { return [.volume] }
+        return open == .brightness ? [.brightness, .volume] : [.volume, .brightness]
+    }
+
+    private func value(_ which: Which) -> Binding<Double> { which == .volume ? volumeBinding : brightnessBinding }
+
+    private func symbol(_ which: Which) -> String {
+        if which == .brightness { return (brightness ?? 0) < 0.5 ? "sun.min.fill" : "sun.max.fill" }
+        return muted || volume == 0 ? "speaker.slash.fill"
+            : volume < 0.34 ? "speaker.wave.1.fill" : volume < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
+    }
+
+    private func control(_ which: Which) -> some View {
+        let value = value(which)
+        return HStack(spacing: 6) {
+            Image(systemName: symbol(which))
                 .font(.system(size: 11.5, weight: .semibold))
                 .frame(width: 22, height: 22)
-                .contentShape(Rectangle())
+                // Over the slider a near miss would change the level, so the icons reach further.
+                .contentShape(Rectangle().inset(by: open == nil ? 0 : -13))
                 .onTapGesture {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { open = open == which ? nil : which }
                     scheduleClose()
                 }
                 .help(which == .volume ? "Volume" : "Brightness")
             if open == which {
-                bar(value)
-                    .frame(maxWidth: .infinity).frame(height: 6)
-                    .padding(.trailing, 6)
-                    .transition(.opacity.combined(with: .scale(scale: 0.5, anchor: .leading)))
+                HStack {
+                    Text(which == .brightness ? "Brightness" : muted ? "Muted" : "Volume")
+                    Spacer(minLength: 8)
+                    Text("\(Int((value.wrappedValue * 100).rounded()))%").monospacedDigit()
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .padding(.trailing, 6)
+                .allowsHitTesting(false)   // drags go to the slider behind
+                .transition(.opacity)
             }
         }
         .foregroundStyle(fg.opacity(open == which ? 1 : 0.75))
-        .background(Capsule().fill(fg.opacity(open == which ? 0.12 : 0)))
-        .background(ScrollCatcher { dy in
-            value.wrappedValue = min(max(0, value.wrappedValue + dy * 0.01), 1)
-            if open != nil { scheduleClose() }
-        })
+        .background { if open != which { scroller(value) } }
         .contextMenu {
             if which == .volume {
                 Button(muted ? "Unmute" : "Mute") { hud.userToggleMute(); muted = hud.isMuted() }
@@ -163,20 +188,29 @@ struct SystemControls: View {
         }
     }
 
-    private func bar(_ value: Binding<Double>) -> some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(fg.opacity(0.2))
-                Capsule().fill(fg).frame(width: max(6, w * value.wrappedValue))
-            }
-            .contentShape(Rectangle().inset(by: -8))
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { g in
-                    dragging = true
-                    value.wrappedValue = min(max(0, g.location.x / w), 1)
+    private func scroller(_ value: Binding<Double>) -> some View {
+        ScrollCatcher { dy in
+            value.wrappedValue = min(max(0, value.wrappedValue + dy * 0.01), 1)
+            if open != nil { scheduleClose() }
+        }
+    }
+
+    /// Color up to the level, over the whole island; drag anywhere to change it.
+    private func slider(_ which: Which) -> some View {
+        let value = value(which)
+        return GeometryReader { geo in
+            LevelWash(value: value.wrappedValue, tint: ActivityCenter.HUD.tint(which, bg: bg), strength: 1.4, rises: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(scroller(value))
+                .overlay {
+                    Color.clear.contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { g in
+                                dragging = true
+                                value.wrappedValue = min(max(0, g.location.x / geo.size.width), 1)
+                            }
+                            .onEnded { _ in dragging = false; scheduleClose() })
                 }
-                .onEnded { _ in dragging = false; scheduleClose() })
         }
     }
 

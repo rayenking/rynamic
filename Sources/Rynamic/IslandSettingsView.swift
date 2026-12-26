@@ -26,6 +26,7 @@ struct IslandSettingsView: View {
     @AppStorage("swipeVolumeReverse") private var swipeVolumeReverse = false
     @AppStorage("screenshotMode") private var screenshotMode = "file"
     @AppStorage("laCharging") private var laCharging = true
+    @AppStorage(ChargeColor.key) private var chargeColor = ChargeColor.standard.rawValue
     @AppStorage("laDevice") private var laDevice = true
     @AppStorage("laUnlock") private var laUnlock = true
     @AppStorage("laUnplug") private var laUnplug = true
@@ -253,6 +254,8 @@ struct IslandSettingsView: View {
                             line("Game Mode") { Switch(fg: fg, bg: bg, isOn: $laGame) }
                             line("Unlocked") { Switch(fg: fg, bg: bg, isOn: $laUnlock) }
                         }
+                        line("Charging color") { chargeSwatches }
+                            .disabled(!laCharging && !laFullCharge).opacity(laCharging || laFullCharge ? 1 : 0.4)
                     }
             case "more":
                     card("Volume & brightness") {
@@ -280,6 +283,22 @@ struct IslandSettingsView: View {
     }
 
     // MARK: - Colors
+
+    private var chargeSwatches: some View {
+        HStack(spacing: 8) {
+            ForEach(ChargeColor.allCases, id: \.rawValue) { c in
+                Button { chargeColor = c.rawValue } label: {
+                    Circle().fill(c.color(fg: fg, bg: bg)).frame(width: 14, height: 14)
+                        .padding(3)
+                        .overlay(Circle().stroke(fg.opacity(chargeColor == c.rawValue ? 0.8 : 0), lineWidth: 1.5))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(c.title)
+                .accessibilityLabel(c.title)
+            }
+        }
+    }
 
     private var swatches: some View {
         let saved = IslandColors.saved(savedColors)

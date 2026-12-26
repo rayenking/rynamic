@@ -235,6 +235,7 @@ final class HUDMonitor {
     }
 }
 
+/// The level itself is the wash behind the pill (LevelWash).
 struct HUDBar: View {
     let fg: Color
     let hud: ActivityCenter.HUD
@@ -255,16 +256,12 @@ struct HUDBar: View {
             Image(systemName: symbol).font(.system(size: 11 * k, weight: .semibold))
                 .frame(width: 16 * k)
                 .contentTransition(.symbolEffect(.replace))
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(fg.opacity(0.2))
-                    Capsule().fill(fg).frame(width: g.size.width * CGFloat(hud.muted ? 0 : hud.value))
-                }
-            }
-            .frame(height: 4 * k)
-            Text("\(Int((hud.muted ? 0 : hud.value) * 100))")
-                .font(.system(size: 10 * k, weight: .semibold)).monospacedDigit()
-                .frame(width: 22 * k, alignment: .trailing)
+            Text(hud.muted ? "Muted" : hud.kind == .volume ? "Volume" : "Brightness")
+                .font(.system(size: 11 * k, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 6)
+            Text("\(Int((hud.level * 100).rounded()))%")
+                .font(.system(size: 11 * k, weight: .semibold)).monospacedDigit()
+                .contentTransition(.numericText(value: hud.level))
         }
         .foregroundStyle(fg)
         .animation(.easeOut(duration: 0.12), value: hud.value)
