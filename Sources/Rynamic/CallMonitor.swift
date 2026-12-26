@@ -63,13 +63,48 @@ final class CallMonitor {
 
     func start() {
         guard timer == nil else { return }
+        watchLists()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll() }
+    }
+
+    // MARK: - What to look at (asking every app and audio process who it is each second is slow)
+
+    /// Running apps whose call window we know, kept up to date by launch / quit notifications.
+    private var windowProcesses: [NSRunningApplication] = []
+    /// CoreAudio processes of call apps -> the app they stand for. nil: read the list again.
+    private var micProcesses: [AudioObjectID: String]?
+    private var micListRead = Date.distantPast
+    /// A new process may not have its bundle id at once: keep reading for a few seconds.
+    private var micSettleUntil = Date.distantPast
+
+    private func watchLists() {
+        let ws = NSWorkspace.shared.notificationCenter
+        for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard let b = app?.bundleIdentifier, Self.windowApps.contains(b) else { return }
+                self?.readWindowProcesses()
+            }
+        }
+        readWindowProcesses()
+        guard #available(macOS 14.2, *) else { return }
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                           mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { [weak self] _, _ in
+            self?.micProcesses = nil
+            self?.micSettleUntil = Date().addingTimeInterval(4)
+        }
+    }
+
+    private func readWindowProcesses() {
+        windowProcesses = Self.windowApps.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+            .filter { !$0.isTerminated }
     }
 
     func poll() {
         guard #available(macOS 14.2, *) else { return }
         let now = Date()
-        let using = UserDefaults.standard.bool(forKey: "laCall") ? Self.callAppsUsingMic() : []
+        let using = UserDefaults.standard.bool(forKey: "laCall") ? callAppsUsingMic() : []
         for b in using {
             if activeSince[b] == nil {
                 activeSince[b] = now
@@ -92,7 +127,7 @@ final class CallMonitor {
                 next = Call(bundleID: b, name: app.name, icon: app.icon, since: since)
             }
         }
-        let scan = UserDefaults.standard.bool(forKey: "laCall") ? Self.scanCallWindows() : CallScan()
+        let scan = UserDefaults.standard.bool(forKey: "laCall") ? scanCallWindows() : CallScan()
         var ring = scan.incoming
         // Calls an app reports over the bridge win: they come with real state and buttons.
         // The app's own audio (a web view's, which CoreAudio reports as WebKit / Safari) is the
@@ -145,21 +180,21 @@ final class CallMonitor {
         var muted: Bool?
     }
 
-    private static func scanCallWindows() -> CallScan {
-        guard AXIsProcessTrusted() else { return CallScan() }
-        for app in NSWorkspace.shared.runningApplications {
-            guard let b = app.bundleIdentifier, windowApps.contains(b) else { continue }
+    private func scanCallWindows() -> CallScan {
+        guard !windowProcesses.isEmpty, AXIsProcessTrusted() else { return CallScan() }
+        for app in windowProcesses {
+            guard let b = app.bundleIdentifier else { continue }
             let el = AXUIElementCreateApplication(app.processIdentifier)
             var v: CFTypeRef?
             guard AXUIElementCopyAttributeValue(el, kAXWindowsAttribute as CFString, &v) == .success,
                   let windows = v as? [AXUIElement] else { continue }
             for w in windows {
                 // The main window is just "WhatsApp"; a call has its own ("Name - WhatsApp voice call").
-                let title = str(w, kAXTitleAttribute).replacingOccurrences(of: "\u{200E}", with: "")
+                let title = Self.str(w, kAXTitleAttribute).replacingOccurrences(of: "\u{200E}", with: "")
                 guard title != "WhatsApp", !title.isEmpty else { continue }
                 var accept: AXUIElement?, decline: AXUIElement?, texts: [String] = []
                 var mute: AXUIElement?, muted: Bool?
-                find(w, depth: 0, accept: &accept, decline: &decline, mute: &mute, muted: &muted, texts: &texts)
+                Self.find(w, depth: 0, accept: &accept, decline: &decline, mute: &mute, muted: &muted, texts: &texts)
                 let clean = texts.map { $0.replacingOccurrences(of: "\u{200E}", with: "") }
                     .filter { !["Accept", "Decline"].contains($0) }
                 if let accept {
@@ -247,15 +282,21 @@ final class CallMonitor {
     // MARK: - CoreAudio processes
 
     @available(macOS 14.2, *)
-    private static func callAppsUsingMic() -> Set<String> {
-        var out: Set<String> = []
-        for obj in processObjects() {
-            guard isRunningInput(obj), let b = bundleID(obj) else { continue }
-            guard let base = callApps.first(where: { b == $0 || b.hasPrefix($0 + ".") }) else { continue }
-            // Safari's audio runs in WebKit's GPU process, FaceTime's in avconferenced: report the app.
-            out.insert(shownAs[base] ?? base)
+    private func callAppsUsingMic() -> Set<String> {
+        // Read again when the list changed, and once a minute in case a change was missed.
+        let now = Date()
+        if micProcesses == nil || now < micSettleUntil || now.timeIntervalSince(micListRead) > 60 {
+            var list: [AudioObjectID: String] = [:]
+            for obj in Self.processObjects() {
+                guard let b = Self.bundleID(obj),
+                      let base = Self.callApps.first(where: { b == $0 || b.hasPrefix($0 + ".") }) else { continue }
+                // Safari's audio runs in WebKit's GPU process, FaceTime's in avconferenced: report the app.
+                list[obj] = Self.shownAs[base] ?? base
+            }
+            micProcesses = list
+            micListRead = now
         }
-        return out
+        return Set((micProcesses ?? [:]).filter { Self.isRunningInput($0.key) }.values)
     }
 
     @available(macOS 14.2, *)
