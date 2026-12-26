@@ -348,7 +348,7 @@ final class CallMonitor {
                 let key = "\(b)|\(title)|\(sub)|" + Self.buttonSignature(w, depth: 0)
                 guard !loggedWindows.contains(key) else { continue }
                 loggedWindows.insert(key)
-                Log.write("call-probe: window app=\(b) subrole=\(sub) title=\(title.prefix(40))\n" + Self.dump(w, depth: 0))
+                Log.write("call-probe: window app=\(b) subrole=\(sub) title=\(title.count) chars\n" + Self.dump(w, depth: 0))
             }
         }
         if loggedWindows.count > 200 { loggedWindows.removeAll() }
@@ -377,7 +377,7 @@ final class CallMonitor {
         return (v as? String) ?? ""
     }
 
-    /// Roles, subroles, identifiers, button titles and actions of an AX tree (texts shortened).
+    /// Roles, subroles, identifiers, button titles and actions of an AX tree (button labels shortened, other texts only as lengths).
     static func dump(_ el: AXUIElement, depth: Int) -> String {
         guard depth < 9 else { return "" }
         let role = str(el, kAXRoleAttribute), sub = str(el, kAXSubroleAttribute)
@@ -390,9 +390,10 @@ final class CallMonitor {
         let actions = ((acts as? [String]) ?? []).map { $0.components(separatedBy: "\n").first ?? $0 }
         var s = String(repeating: "  ", count: depth) + "\(role) [\(sub)]"
         if !id.isEmpty { s += " id=\(id)" }
-        if !title.isEmpty { s += " t=\(title.prefix(30))" }
-        if !desc.isEmpty { s += " d=\(desc.prefix(30))" }
-        if !val.isEmpty { s += " v=\(val.prefix(30))" }
+        let isButton = role == kAXButtonRole as String || role == kAXCheckBoxRole as String
+        for (k, x) in [("t", title), ("d", desc), ("v", val)] where !x.isEmpty {
+            s += isButton ? " \(k)=\(x.prefix(30))" : " \(k)=(\(x.count) chars)"
+        }
         if !actions.isEmpty && actions != ["AXShowMenu"] { s += " actions=\(actions)" }
         s += "\n"
         var c: CFTypeRef?

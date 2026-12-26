@@ -32,6 +32,8 @@ final class BannerReader {
     private var lastPidCheck = Date.distantPast
     private var bannerWindowVisible = false
     private(set) var running = false
+    /// Attaching again after Notification Center restarted failed: keep trying.
+    private var reattachWork: DispatchWorkItem?
 
     static func isTrusted(prompt: Bool = false) -> Bool {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
@@ -45,8 +47,19 @@ final class BannerReader {
             guard let self, self.running,
                   (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == Self.ncBundle
             else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { _ = self.start() }
+            self.reattach(after: 1)
         }
+    }
+
+    /// Attach to a restarted Notification Center, trying every 3 s until it works.
+    private func reattach(after delay: TimeInterval) {
+        reattachWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, UserDefaults.standard.bool(forKey: "readBanners") else { return }
+            if !self.start() { self.reattach(after: 3) }
+        }
+        reattachWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
     }
 
     @discardableResult
@@ -83,6 +96,8 @@ final class BannerReader {
     }
 
     func stop() {
+        reattachWork?.cancel()
+        reattachWork = nil
         restoreAll()
         if let observer {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
@@ -111,7 +126,7 @@ final class BannerReader {
             let current = NSRunningApplication.runningApplications(withBundleIdentifier: Self.ncBundle).first?.processIdentifier
             if let current, current != pid {
                 Log.write("banner reader: NotificationCenter moved pid \(pid) -> \(current)")
-                _ = start()
+                reattach(after: 0)
                 return
             }
         }
@@ -172,7 +187,7 @@ final class BannerReader {
             if seen[key] != nil { seen[key] = now; continue }
             seen[key] = now
             if silent { continue }
-            Log.write("banner: app=\(item.bundleID) title=\(item.title.prefix(40)) body=\(item.body.prefix(60))")
+            Log.write("banner: app=\(item.bundleID) title=\(item.title.count) chars body=\(item.body.count) chars")
             if UserDefaults.standard.bool(forKey: "callProbe") {
                 Log.write("call-probe: banner app=\(item.bundleID) actions=\(((acts as? [String]) ?? []).map { $0.components(separatedBy: "\n").first ?? $0 })\n"
                           + CallMonitor.dump(b, depth: 0))
@@ -316,7 +331,7 @@ final class BannerReader {
             // The app icon is the biggest image in the banner.
             iconRect = imageFrames.filter { $0.width >= 16 && $0.height >= 16 }
                 .max { $0.width * $0.height < $1.width * $1.height }
-            if iconRect == nil { Log.write("icon: no image in banner for \(name) (images=\(imageFrames.count))") }
+            if iconRect == nil { Log.once("noimage-\(name)", "icon: no image in banner for \(name) (images=\(imageFrames.count))") }
         } else {
             (name, icon) = AppInfo.lookup(bundleID)
         }

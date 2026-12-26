@@ -65,7 +65,7 @@ enum BannerActions {
                 }
             }
             guard let field else {
-                Log.write("reply: field did not appear:\n" + AXDebug.dump(refind(t) ?? t.element, 0))
+                Log.write("reply: field did not appear:\n" + AXDebug.dump(refind(t) ?? t.element, 0, redact: true))
                 done(false, "Reply field did not appear, check the log"); return
             }
             AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -82,7 +82,7 @@ enum BannerActions {
             } else if AXUIElementPerformAction(field, kAXConfirmAction as CFString) == .success {
                 done(true, "Sent")
             } else {
-                Log.write("reply: send button missing:\n" + AXDebug.dump(el, 0))
+                Log.write("reply: send button missing:\n" + AXDebug.dump(el, 0, redact: true))
                 done(false, "Could not send, check the log")
             }
         }
@@ -135,7 +135,7 @@ enum BannerActions {
                 return Target(element: el, identifier: string(el, "AXIdentifier"), openedPanel: true)
             }
         }
-        Log.write("target: \"\(item.title)\" not in panel")
+        Log.write("target: notification from \(item.bundleID) not in panel")
         toggleNotificationCenter()
         return nil
     }

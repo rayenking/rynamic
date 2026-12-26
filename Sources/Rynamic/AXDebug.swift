@@ -58,7 +58,8 @@ enum AXDebug {
         return (v as? [AXUIElement]) ?? []
     }
 
-    static func dump(_ el: AXUIElement, _ depth: Int) -> String {
+    /// `redact`: only the length of texts that aren't button labels (message contents stay out of the log).
+    static func dump(_ el: AXUIElement, _ depth: Int, redact: Bool = false) -> String {
         guard depth < 14 else { return "" }
         var names: CFArray?
         AXUIElementCopyActionNames(el, &names)
@@ -67,11 +68,13 @@ enum AXDebug {
         s += "\(str(el, kAXRoleAttribute)) [\(str(el, kAXSubroleAttribute))]"
         for (k, a) in [("id", "AXIdentifier"), ("t", kAXTitleAttribute), ("v", kAXValueAttribute), ("d", kAXDescriptionAttribute)] {
             let x = str(el, a)
-            if !x.isEmpty { s += " \(k)=\(x.prefix(60))" }
+            if x.isEmpty { continue }
+            let label = k == "id" || (k != "v" && str(el, kAXRoleAttribute) == kAXButtonRole as String)
+            s += redact && !label ? " \(k)=(\(x.count) chars)" : " \(k)=\(x.prefix(60))"
         }
         if !actions.isEmpty { s += " act=\(actions)" }
         s += "\n"
-        for c in children(el, kAXChildrenAttribute) { s += dump(c, depth + 1) }
+        for c in children(el, kAXChildrenAttribute) { s += dump(c, depth + 1, redact: redact) }
         return s
     }
 }

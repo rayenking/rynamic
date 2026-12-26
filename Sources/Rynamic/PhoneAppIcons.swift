@@ -37,7 +37,7 @@ enum PhoneAppIcons {
               windowFrame.width > 0, iconRect.width >= 12 else { return }
         var wid: CGWindowID = 0
         guard _AXUIElementGetWindow(window, &wid) == .success, wid != 0 else {
-            Log.write("icon: no window id for \(name)")
+            Log.once("nowindow-\(name)", "icon: no window id for \(name)")
             return
         }
         inFlight.insert(name)
@@ -47,7 +47,7 @@ enum PhoneAppIcons {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 guard let w = content.windows.first(where: { $0.windowID == wid }) else {
-                    Log.write("icon: window \(wid) not shareable")
+                    Log.once("noshare-\(name)", "icon: window \(wid) not shareable")
                     return
                 }
                 let config = SCStreamConfiguration()
@@ -71,7 +71,7 @@ enum PhoneAppIcons {
                     done(img)
                 }
             } catch {
-                Log.write("icon: capture failed for \(name): \(error.localizedDescription)")
+                Log.once("capture-\(name)", "icon: capture failed for \(name): \(error.localizedDescription)")
             }
         }
     }
