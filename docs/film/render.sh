@@ -15,7 +15,7 @@ if [ -f out/mix-voice.wav ]; then
 fi
 join out/reel.mp4 out/effects.wav out/reel-effects-only.mp4      # to put your own music under
 ffmpeg -v error -y -i out/wide.mp4 -vf "hqdn3d=3:2:4:3,fps=12,scale=640:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" out/demo.gif
-# GitHub only plays files under 10 MB on their page, so docs/ gets smaller copies.
+# Smaller copies for docs/. Under 10 MB they also fit the video upload in the README editor on GitHub.
 sound=out/mix.wav; if [ -f out/mix-voice.wav ]; then sound=out/mix-voice.wav; fi
 small() {
   set -- "$1" "$2" -vf hqdn3d=1.2:1:2:2 -c:v libx264 -preset slow -b:v 2300k -passlogfile "$2" -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709
