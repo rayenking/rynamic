@@ -45,10 +45,13 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
     <td align="center">
       <img src="docs/images/idle.png" width="142"><br><sub>Idle</sub><br><br>
       <img src="docs/images/code-busy.png" width="198"><br><sub>Agent at work</sub><br><br>
-      <img src="docs/images/charging.png" width="380"><br><sub>Charging</sub><br><br>
-      <img src="docs/images/volume.png" width="240"><br><sub>Volume HUD</sub><br><br>
+      <img src="docs/images/volume.png" width="200"><br><sub>Volume HUD</sub><br><br>
       <img src="docs/images/timer.png" width="170"><br><sub>Timer</sub>
     </td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/alerts.gif" width="420"><br><sub>Short alerts</sub></td>
+    <td align="center"><img src="docs/images/charging-colors.png" width="420"><br><sub>Charging colors</sub></td>
   </tr>
 </table>
 
@@ -104,7 +107,14 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 - Short alerts for charging, charger unplugged, fully charged, low battery, Low Power Mode,
   audio device connected or disconnected, mute and unmute, Caps Lock, a game opening
   (Game Mode), and screen unlocked. Each one can be turned off.
+- Color flows through the island with what happens: it fills up when something turns on and
+  drains away when it turns off. Volume, brightness, a running timer and the battery (while
+  charging, or when you hover the idle island) show their level the same way. It rests
+  between changes to stay light on the CPU, and follows Reduce Motion.
+- Charging color: theme green, bright green, blue, teal, gold or neutral.
 - Volume and brightness HUD, which can optionally replace the macOS HUD.
+  In the open island, click the volume or brightness icon and the whole island becomes
+  the slider: drag anywhere on it.
 - Calls: a pill with the app, a sound wave and the duration while an app uses the
   microphone for a call (FaceTime, WhatsApp, Zoom, Meet in a browser, …). An incoming
   WhatsApp call shows Accept / Decline. Calls from apps on the [app bridge](#app-bridge)
