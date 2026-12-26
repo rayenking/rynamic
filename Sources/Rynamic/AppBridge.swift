@@ -163,6 +163,9 @@ final class AppBridge: ObservableObject {
             var pid: pid_t = 0
             var plen = socklen_t(MemoryLayout<pid_t>.size)
             _ = getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &plen)
+            // Accepted sockets inherit O_NONBLOCK from the listener; with it a full buffer would
+            // fail at once instead of waiting for the send timeout below.
+            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
             var on: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
             // Writes block at most 2 s (a client that stopped reading doesn't freeze the bridge).
