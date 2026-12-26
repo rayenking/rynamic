@@ -197,7 +197,11 @@ and signs in with the password in `~/.config/opencode/service.json`.
 
 - Chat with streaming replies, Markdown, tool calls with diffs, and code blocks you can
   select and copy (⌘C) or copy with one click.
-- Switch folders and sessions from searchable pop-ups. Delete a session from its row.
+- Two layouts, picked in **Settings → Code**. **One bar** puts the session, the folder, the
+  agent's status and the context ring in a single bar that fills with color while the agent
+  works. **Prompt box** moves all of that into the prompt box, so the chat starts right away.
+- Switch folders and sessions from searchable pop-ups. The session list also
+  shows which sessions are working or waiting on you. Delete a session from its row.
 - **+** starts a new session, which is created on the server with your first message
   and keeps the agent and model you used last.
 - Pick the agent and model, run slash commands (`/new`, `/compact`, `/undo`, `/theme`,
@@ -213,7 +217,8 @@ and signs in with the password in `~/.config/opencode/service.json`.
 - Optional sounds when the agent finishes, fails or needs you; pick each one, or use your
   own sound file. While it works, the idle pill shows what it is doing.
 - The compass button opens the current session in OpenCode web, already signed in
-  through a one-time pairing link.
+  through a one-time pairing link. In Prompt box, or when the island is narrow, it is in
+  the session list.
 - Drag the bottom-right corner to resize the chat. When the island closes, keyboard focus
   goes back to the app you were using.
 

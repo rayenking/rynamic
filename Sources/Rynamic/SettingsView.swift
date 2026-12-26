@@ -636,6 +636,9 @@ private struct IslandTab: View {
     }
 
     @ViewBuilder private var code: some View {
+        Section("Layout") {
+            CodeLookPicker()
+        }
         Section {
             Picker("Agent", selection: $codeAgent) {
                 Text("OpenCode").tag("opencode")

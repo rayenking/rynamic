@@ -44,6 +44,7 @@ struct IslandSettingsView: View {
     @AppStorage("codeAgent") private var codeAgent = "opencode"
     @AppStorage("claudePermissionMode") private var claudePermissionMode = "default"
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
+    @AppStorage(CodeLook.key) private var codeLook = CodeLook.standard.rawValue
     @AppStorage("tabCode") private var tabCode = false
     @AppStorage("readBanners") private var readBanners = false
     @AppStorage("hideNativeBanner") private var hideNativeBanner = false
@@ -194,6 +195,9 @@ struct IslandSettingsView: View {
                         line("Show Code tab") { Switch(fg: fg, bg: bg, isOn: $tabCode) }
                             .disabled(!canShow).opacity(canShow ? 1 : 0.4)
                         Group {
+                            line("Layout") {
+                                Segments(fg: fg, selection: $codeLook, options: CodeLook.allCases.map { ($0.title, $0.rawValue) })
+                            }
                             line("Activity in idle island") { Switch(fg: fg, bg: bg, isOn: $laOpenCode) }
                             line("Sounds") { Switch(fg: fg, bg: bg, isOn: $ocSound) }
                             if ocSound {

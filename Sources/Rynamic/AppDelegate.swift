@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "idleHeight": Double(NSStatusBar.system.thickness),
             "logoSize": 10.0,
             IslandLook.key: IslandLook.standard.rawValue,
+            CodeLook.key: CodeLook.standard.rawValue,
         ])
         notch = NotchController()
         notch.model.onOpenSettings = { [weak self] in self?.openSettings() }

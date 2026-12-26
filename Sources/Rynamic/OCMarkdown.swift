@@ -10,6 +10,8 @@ struct OCMarkdownView: View {
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
 
     private var base: CGFloat { big ? 14.5 : 12.5 }
+    /// Longest line of text: wide islands keep paragraphs readable (code and tables use the full width).
+    private var measure: CGFloat { big ? .infinity : 562 }
     private var bodyFont: Font { big ? .system(size: base, design: .serif) : .system(size: base) }
 
     var body: some View {
@@ -30,6 +32,7 @@ struct OCMarkdownView: View {
         case .paragraph(let t):
             Text(inline(t)).font(bodyFont).lineSpacing(big ? 4 : 1.5).foregroundStyle(fg.opacity(0.92))
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: measure, alignment: .leading)
         case .list(let items, let ordered):
             VStack(alignment: .leading, spacing: big ? 4 : 3) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, item in
@@ -44,6 +47,7 @@ struct OCMarkdownView: View {
                     .padding(.leading, CGFloat(item.indent) * base)
                 }
             }
+            .frame(maxWidth: measure, alignment: .leading)
         case .code(let lang, let code):
             OCCodeBlock(code: code, lang: lang, theme: CodeTheme.named(codeTheme), fg: fg, size: base - 1.5)
         case .table(let header, let rows):

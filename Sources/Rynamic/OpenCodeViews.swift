@@ -15,13 +15,6 @@ enum OCStyle {
     static let red = Color(hex: "#FF453A")
     static let orange = Color(hex: "#FF9F0A")
 
-    /// Chip / button surface: a light fill with a hairline border.
-    static func surface(_ fg: Color, active: Bool = false) -> some View {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(fg.opacity(active ? 0.1 : 0.045))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(fg.opacity(0.09), lineWidth: 1))
-    }
-
     static func toolIcon(_ name: String) -> String {
         switch name {
         case "edit", "write", "patch", "multiedit": return "pencil"
@@ -46,6 +39,12 @@ enum OCStyle {
         default: return action.capitalized
         }
     }
+
+    /// The same as a question ("Run a shell command?"); actions without a label are named.
+    static func permissionQuestion(_ action: String) -> String {
+        let label = permissionLabel(action)
+        return label == action.capitalized ? "Allow \(action)?" : label + "?"
+    }
 }
 
 /// Small spinning ring (agent working).
@@ -68,24 +67,30 @@ struct OCSpinner: View {
 struct OCPermissionCard: View {
     let p: OpenCodeClient.Permission
     let fg: Color
-    var compact = false
+    let bg: Color
     @ObservedObject private var oc = OpenCodeClient.shared
 
+    /// Rough height, so the chat above can make room for it.
+    static func height(_ p: OpenCodeClient.Permission) -> CGFloat {
+        102 + 17 * CGFloat(min(3, max(1, p.resources.count)))
+    }
+
+    private var warning: Color { IslandColors.themed(OCStyle.orange, on: bg) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(OCStyle.orange)
-                Text("\(CodeAgentKind.current.title) needs permission").font(.system(size: 13, weight: .semibold))
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(warning)
+                Text(OCStyle.permissionQuestion(p.action)).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                 Spacer()
                 if let s = oc.sessions.first(where: { $0.id == p.sessionID }) {
-                    Text(s.title).font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.5)).lineLimit(1)
+                    Text(s.title).font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.7)).lineLimit(1)
                 }
             }
-            Text(OCStyle.permissionLabel(p.action) + ":").font(.system(size: 11.5)).foregroundStyle(fg.opacity(0.6))
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array((p.resources.isEmpty ? [p.message] : p.resources).prefix(3).enumerated()), id: \.offset) { _, r in
                     Text(r).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(fg.opacity(0.9))
-                        .lineLimit(compact ? 2 : 4).textSelection(.enabled)
+                        .lineLimit(2).textSelection(.enabled)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,7 +103,8 @@ struct OCPermissionCard: View {
             }
         }
         .padding(11)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(fg.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(warning.opacity(0.13)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(warning.opacity(0.38), lineWidth: 1))
     }
 
     private func button(_ t: String, fill: Color, text: Color, _ action: @escaping () -> Void) -> some View {
@@ -182,7 +188,12 @@ func ocMarkdown(_ s: String) -> AttributedString {
 struct OCTranscript: View {
     let fg: Color
     var big = false
+    /// Off where the layout already shows what the agent is doing.
+    var showsActivity = true
     @ObservedObject private var oc = OpenCodeClient.shared
+
+    /// The chat fades out under the controls above it instead of being cut off.
+    private static let fade: CGFloat = 22
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -193,7 +204,7 @@ struct OCTranscript: View {
                     if !oc.streaming.isEmpty {
                         assistant(oc.streaming).id("streaming")
                     }
-                    if oc.currentBusy {
+                    if oc.currentBusy && showsActivity {
                         HStack(spacing: 6) {
                             OCActivityIcon(kind: OCActivity.kind(rawActivity), color: fg.opacity(0.75), size: big ? 13 : 11)
                             Text(statusText).font(.system(size: big ? 12 : 11, weight: .medium)).foregroundStyle(fg.opacity(0.55))
@@ -202,9 +213,16 @@ struct OCTranscript: View {
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(.vertical, 2)
+                .padding(.top, big ? 2 : Self.fade - 4).padding(.bottom, 2)
             }
             .defaultScrollAnchor(.bottom)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(big ? 1 : 0), .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Self.fade)
+                    Color.black
+                }
+            }
             .onAppear { settle(proxy) }
             .onChange(of: oc.items.count) { old, new in
                 // A whole history arriving: jump (rows below aren't measured yet, so scroll again once they are).
@@ -276,11 +294,13 @@ struct OCTranscript: View {
                         Text(t).font(.system(size: big ? 13.5 : 12.5, weight: big ? .regular : .medium))
                             .foregroundStyle(big ? Color.white : fg)
                             .padding(.horizontal, big ? 14 : 11).padding(.vertical, big ? 9 : 7)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(big ? OCStyle.accent : fg.opacity(0.07)))
+                            .background(bubble.fill(big ? OCStyle.accent : bubbleColor))
                             .textSelection(.enabled)
                     }
                 }
             }
+            // A little air before each question, so the turns read apart.
+            .padding(.top, big || id == oc.visibleItems.first?.id ? 0 : 7)
             .contentShape(Rectangle())
             .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovered = inside ? id : (hovered == id ? nil : hovered) } }
         case .text(_, let t):
@@ -297,6 +317,16 @@ struct OCTranscript: View {
         }
     }
 
+    private var bubble: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: big ? 14 : 5,
+                               topTrailingRadius: 14, style: .continuous)
+    }
+
+    private var bubbleColor: Color {
+        guard let accent = IslandColors.accent else { return fg.opacity(0.08) }
+        return accent.opacity(0.17)
+    }
+
     private func assistant(_ t: String) -> some View {
         OCMarkdownView(text: t, fg: fg, big: big)
     }
@@ -304,7 +334,13 @@ struct OCTranscript: View {
 
 struct OCComposer: View {
     let fg: Color
+    var bg: Color = .black
     var big = false
+    /// Two rows, with the project, the session and the context in the lower one ("Prompt box" layout).
+    var deck = false
+    /// Deck only: too narrow for the agent's name.
+    var narrow = false
+    var toggle: (OpenCodeClient.PickerKind) -> Void = { _ in }
     var placeholder = "Ask OpenCode…"
     @ObservedObject private var oc = OpenCodeClient.shared
     @FocusState private var focused: Bool
@@ -312,35 +348,63 @@ struct OCComposer: View {
     @State private var pasteMonitor: Any?
     @State private var dropping = false
 
+    /// Height of the activity strip on top of the deck.
+    static let stripHeight: CGFloat = 30
+    /// The strip shows while the agent works (a permission or a question has its own card).
+    static func showsStrip(_ oc: OpenCodeClient) -> Bool { oc.currentBusy && !oc.needsYou }
+
+    private var radius: CGFloat { big ? 18 : deck ? 17 : 15 }
+
     var body: some View {
+        Group {
+            if deck { deckBody } else { lineBody }
+        }
+        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .stroke(dropping ? (IslandColors.accent ?? fg) : fg.opacity(focused ? 0.3 : 0.17),
+                    lineWidth: dropping ? 2 : 1.2))
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in drop(providers) }
+        .onChange(of: focused) { _, f in
+            oc.composerFocused = f
+            f ? installPasteMonitor() : removePasteMonitor()
+        }
+        .onDisappear { oc.composerFocused = false; removePasteMonitor() }
+    }
+
+    private var promptField: some View {
+        TextField("", text: $oc.draft, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.system(size: big ? 14 : 12.5))
+            .lineLimit(1...(big ? 8 : 4))
+            .focused($focused)
+            .onSubmit { oc.slashMatches != nil ? oc.runHighlightedSlash() : oc.send() }
+            .onKeyPress(.upArrow) { moveSlash(-1) }
+            .onKeyPress(.downArrow) { moveSlash(1) }
+            .onKeyPress(.tab) {
+                guard oc.slashMatches != nil else { return .ignored }
+                oc.runHighlightedSlash(); return .handled
+            }
+            .onKeyPress(.escape) {
+                guard oc.slashMatches != nil else { return .ignored }
+                oc.draft = ""; return .handled
+            }
+            .onChange(of: oc.draft) { _, _ in oc.slashIndex = 0 }
+            // Our own placeholder: the system one is too faint on the island's colors.
+            .background(alignment: .leading) {
+                if oc.draft.isEmpty {
+                    Text(placeholder).font(.system(size: big ? 14 : 12.5))
+                        .foregroundStyle(fg.opacity(0.42)).lineLimit(1).allowsHitTesting(false)
+                }
+            }
+    }
+
+    private var lineBody: some View {
         VStack(alignment: .leading, spacing: big ? 10 : 0) {
             if !oc.attachments.isEmpty { attachmentChips.padding(.top, big ? 0 : 5).padding(.bottom, big ? 0 : 3) }
             HStack(alignment: big ? .bottom : .center, spacing: 8) {
                 if !big { attachButton }
-                TextField("", text: $oc.draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: big ? 14 : 12.5))
-                    .lineLimit(1...(big ? 8 : 4))
-                    .focused($focused)
-                    .onSubmit { oc.slashMatches != nil ? oc.runHighlightedSlash() : oc.send() }
-                    .onKeyPress(.upArrow) { moveSlash(-1) }
-                    .onKeyPress(.downArrow) { moveSlash(1) }
-                    .onKeyPress(.tab) {
-                        guard oc.slashMatches != nil else { return .ignored }
-                        oc.runHighlightedSlash(); return .handled
-                    }
-                    .onKeyPress(.escape) {
-                        guard oc.slashMatches != nil else { return .ignored }
-                        oc.draft = ""; return .handled
-                    }
-                    .onChange(of: oc.draft) { _, _ in oc.slashIndex = 0 }
-                    // Our own placeholder: the system one is too faint on the island's colors.
-                    .background(alignment: .leading) {
-                        if oc.draft.isEmpty {
-                            Text(placeholder).font(.system(size: big ? 14 : 12.5))
-                                .foregroundStyle(fg.opacity(0.42)).lineLimit(1).allowsHitTesting(false)
-                        }
-                    }
+                promptField
                     .padding(.vertical, big ? 2 : 5)
                 if !big {
                     agentButton
@@ -369,17 +433,100 @@ struct OCComposer: View {
         }
         .padding(.leading, big ? 14 : 13).padding(.trailing, big ? 10 : 5)
         .padding(.vertical, big ? 12 : 5)
-        .overlay(RoundedRectangle(cornerRadius: big ? 18 : 15, style: .continuous)
-            .stroke(dropping ? (IslandColors.accent ?? fg) : fg.opacity(focused ? 0.3 : 0.17),
-                    lineWidth: dropping ? 2 : 1.2))
-        .contentShape(Rectangle())
-        .onTapGesture { focused = true }
-        .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in drop(providers) }
-        .onChange(of: focused) { _, f in
-            oc.composerFocused = f
-            f ? installPasteMonitor() : removePasteMonitor()
+    }
+
+    // MARK: Deck
+
+    private var deckBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if Self.showsStrip(oc) { strip.transition(.opacity) }
+            if !oc.attachments.isEmpty { attachmentChips.padding(.horizontal, 10).padding(.top, 9) }
+            promptField
+                .padding(.horizontal, 13).padding(.top, 11).padding(.bottom, 8)
+            HStack(spacing: 5) {
+                attachButton.frame(width: 24, height: 24)
+                projectChip
+                sessionChip
+                Spacer(minLength: 2)
+                contextButton
+                separator
+                if narrow { agentIcon } else { agentButton }
+                separator
+                modelMenu
+                sendButton.padding(.leading, 2)
+            }
+            .padding(.leading, 7).padding(.trailing, 6).padding(.bottom, 6)
         }
-        .onDisappear { oc.composerFocused = false; removePasteMonitor() }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .animation(.easeOut(duration: 0.2), value: Self.showsStrip(oc))
+    }
+
+    /// What the agent is doing, on the prompt box's top edge, in the color of the agent's pill.
+    private var strip: some View {
+        let label = oc.currentID.flatMap { oc.activity[$0] } ?? "thinking"
+        return HStack(spacing: 8) {
+            OCActivityIcon(kind: OCActivity.kind(label), color: fg, size: 11)
+            Text(OCActivity.text(label)).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 6)
+            if let since = oc.currentID.flatMap({ oc.busySince[$0] }) {
+                OCElapsed(since: since).foregroundStyle(fg.opacity(0.75))
+            }
+        }
+        .font(.system(size: 11.5, weight: .semibold))
+        .foregroundStyle(fg)
+        .padding(.horizontal, 13)
+        .frame(height: Self.stripHeight)
+        .background { AgentWash(fg: fg, bg: bg) }
+    }
+
+    private var separator: some View {
+        Rectangle().fill(fg.opacity(0.16)).frame(width: 1, height: 15)
+    }
+
+    private var projectChip: some View {
+        deckChip((oc.project as NSString).lastPathComponent, open: oc.picker == .project, help: oc.project,
+                 action: { toggle(.project) }) {
+            Image(systemName: "folder").font(.system(size: 10, weight: .medium))
+        }
+    }
+
+    private var sessionChip: some View {
+        deckChip(oc.drafting ? "New session" : (oc.current?.title ?? "Sessions"), open: oc.picker == .session,
+                 help: "Switch session", action: { toggle(.session) }) {
+            if !oc.otherActive.isEmpty { OCOthersIcon(fg: fg, bg: bg, size: 9) }
+        }
+    }
+
+    private func deckChip<Icon: View>(_ text: String, open: Bool, help: String, action: @escaping () -> Void,
+                                      @ViewBuilder icon: () -> Icon) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                icon()
+                Text(text).font(.system(size: 11, weight: .semibold)).kerning(-0.1).lineLimit(1)
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(fg.opacity(0.7))
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, 7).frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fg.opacity(open ? 0.12 : 0.055)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help)
+    }
+
+    private var contextButton: some View {
+        Button { oc.loadContext(); toggle(.context) } label: {
+            OCContextRing(fg: fg).padding(.horizontal, 3).frame(height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).fixedSize().help("Context usage")
+    }
+
+    private var agentIcon: some View {
+        Button { toggle(.agent) } label: {
+            AgentGlyph(color: fg.opacity(0.85)).frame(width: 13, height: 13)
+                .padding(.vertical, 5).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Agent: \(oc.currentAgentName)")
     }
 
     private var attachButton: some View {
@@ -525,7 +672,11 @@ struct OCComposer: View {
 
 /// Searchable list (type to filter, Enter picks the first match, Esc closes).
 struct OCSearchList: View {
-    struct Row: Identifiable { let id: String; let title: String; let subtitle: String; let selected: Bool }
+    struct Row: Identifiable {
+        let id: String; let title: String; let subtitle: String; let selected: Bool
+        /// Sessions: working, or waiting on the user (the subtitle says what).
+        var working = false, waiting = false
+    }
     struct Action: Identifiable { var id: String { title }; let icon: String; let title: String; let run: () -> Void }
     let fg: Color
     let placeholder: String
@@ -615,10 +766,17 @@ private struct OCSearchRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            if row.waiting {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(OCStyle.orange)
+                    .frame(width: 13)
+            } else if row.working {
+                OCSpinner(color: fg.opacity(0.7), size: 10).frame(width: 13)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).font(.system(size: 12.5, weight: row.selected ? .semibold : .regular)).lineLimit(1)
                 if !row.subtitle.isEmpty {
-                    Text(row.subtitle).font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.45)).lineLimit(1)
+                    Text(row.subtitle).font(.system(size: 10.5, weight: row.waiting ? .semibold : .regular))
+                        .foregroundStyle(fg.opacity(row.waiting || row.working ? 0.8 : 0.45)).lineLimit(1)
                 }
             }
             Spacer()
@@ -652,18 +810,37 @@ private struct OCSearchRow: View {
 
 struct OCSessionPicker: View {
     let fg: Color
+    /// The layout has no web button of its own.
+    var web = false
     let close: () -> Void
     @ObservedObject private var oc = OpenCodeClient.shared
     var body: some View {
         OCSearchList(fg: fg, placeholder: "Search sessions…",
                      rows: oc.sessions.map { s in
-                         .init(id: s.id, title: s.title, subtitle: Self.ago(s.updated), selected: s.id == oc.currentID)
+                         .init(id: s.id, title: s.title, subtitle: subtitle(s), selected: s.id == oc.currentID,
+                               working: oc.busy.contains(s.id), waiting: oc.waitsOnYou(s.id))
                      },
                      loading: false,
                      pick: { oc.currentID = $0 },
                      close: close,
-                     actions: [.init(icon: "plus", title: "New session") { oc.startDraft() }],
+                     actions: actions,
                      onDelete: { oc.deleteSession($0) })
+    }
+
+    private var actions: [OCSearchList.Action] {
+        var all: [OCSearchList.Action] = [.init(icon: "plus", title: "New session") { oc.startDraft() }]
+        if web && !oc.isClaude {
+            all.append(.init(icon: "safari", title: "Open in OpenCode web") { oc.openWeb(); close() })
+        }
+        return all
+    }
+
+    /// What a session at work is doing, otherwise when it was last used.
+    private func subtitle(_ s: OpenCodeClient.Session) -> String {
+        if oc.permissions.contains(where: { $0.sessionID == s.id }) { return "Needs permission" }
+        if oc.forms.contains(where: { $0.sessionID == s.id }) { return "Has a question" }
+        if oc.busy.contains(s.id) { return OCActivity.text(oc.activity[s.id] ?? "thinking") }
+        return Self.ago(s.updated)
     }
 
     static func ago(_ ms: Double) -> String {
@@ -908,9 +1085,24 @@ struct CodeTabView: View {
     @ObservedObject private var oc = OpenCodeClient.shared
     /// Chat area height (the island's resize grip changes it).
     @AppStorage("codeHeight") private var codeHeight = NotchMetrics.codeHeight
+    @AppStorage("codeWidth") private var codeWidth = Double(NotchMetrics.codeWidth)
+    @AppStorage(CodeLook.key) private var lookID = CodeLook.standard.rawValue
+    @Environment(\.islandLook) private var islandLook
+
+    private var look: CodeLook { CodeLook(rawValue: lookID) ?? .standard }
+    private var narrow: Bool { codeWidth < 560 }
+
+    /// Height of the chat and the permission cards under it. The strip and the cards take their
+    /// room from the chat, so the island doesn't jump while the agent works.
+    private var room: CGFloat {
+        var h = CGFloat(codeHeight) + look.spare(in: islandLook)
+        if look == .prompt && OCComposer.showsStrip(oc) { h -= OCComposer.stripHeight }
+        let cards = oc.permissions.reduce(CGFloat(0)) { $0 + OCPermissionCard.height($1) + 9 }
+        return max(h, cards + 90)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             if case .offline(let why) = oc.state {
                 HStack(spacing: 8) {
                     Image(systemName: "bolt.horizontal.circle").foregroundStyle(fg.opacity(0.5))
@@ -926,13 +1118,18 @@ struct CodeTabView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 12).fill(fg.opacity(0.06)))
             } else {
-                ForEach(oc.permissions) { p in OCPermissionCard(p: p, fg: fg, compact: true) }
-                pickers
-                Rectangle().fill(fg.opacity(0.08)).frame(height: 1)
-                content
-                    .frame(height: codeHeight)
-                    .overlay { popupLayer }
-                OCComposer(fg: fg, placeholder: "Type a prompt or /command…")
+                if look == .bar {
+                    OCSessionBar(fg: fg, bg: bg, narrow: narrow, toggle: toggle).padding(.bottom, 7)
+                }
+                VStack(spacing: 9) {
+                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ForEach(oc.permissions) { p in OCPermissionCard(p: p, fg: fg, bg: bg) }
+                }
+                .frame(height: room)
+                .overlay { popupLayer }
+                OCComposer(fg: fg, bg: bg, deck: look == .prompt, narrow: narrow, toggle: toggle,
+                           placeholder: "Type a prompt or /command…")
+                    .padding(.top, 10)
             }
         }
         .onAppear { oc.start(); oc.loadProjects() }
@@ -947,6 +1144,7 @@ struct CodeTabView: View {
             OCSlashPalette(fg: fg)
         } else if oc.items.isEmpty && oc.streaming.isEmpty && !oc.currentBusy && oc.current?.revert == nil {
             VStack(spacing: 4) {
+                OCAvatar(fg: fg, size: 38).padding(.bottom, 6)
                 Text(oc.state == .connecting ? "Connecting to OpenCode…" : "New session")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(fg.opacity(0.75))
                 Text("in \((oc.project as NSString).abbreviatingWithTildeInPath) · \(oc.currentAgentName) · \(oc.currentModelName)")
@@ -954,7 +1152,7 @@ struct CodeTabView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            OCTranscript(fg: fg)
+            OCTranscript(fg: fg, showsActivity: false)
         }
     }
 
@@ -969,7 +1167,7 @@ struct CodeTabView: View {
                 Color.black.opacity(0.001).onTapGesture(perform: closePicker)
                 popover(p)
                     .padding(8)
-                    .frame(width: popWidth(p), height: min(codeHeight - 6, popHeight(p)))
+                    .frame(width: popWidth(p), height: min(room - 6, popHeight(p)))
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(bg))
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(fg.opacity(0.04)))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(fg.opacity(0.12)))
@@ -985,7 +1183,7 @@ struct CodeTabView: View {
     @ViewBuilder private func popover(_ p: OpenCodeClient.PickerKind) -> some View {
         switch p {
         case .project: OCProjectPicker(fg: fg, close: closePicker)
-        case .session: OCSessionPicker(fg: fg, close: closePicker)
+        case .session: OCSessionPicker(fg: fg, web: look == .prompt || narrow, close: closePicker)
         case .model: OCModelPicker(fg: fg, close: closePicker)
         case .agent: OCAgentPicker(fg: fg, close: closePicker)
         case .theme: OCThemePicker(fg: fg, close: closePicker)
@@ -994,9 +1192,10 @@ struct CodeTabView: View {
     }
 
     private func alignment(_ p: OpenCodeClient.PickerKind) -> Alignment {
+        // Next to the button that opens them: the bar on top, or the prompt box.
         switch p {
-        case .project, .session: return .topLeading
-        case .context: return .topTrailing
+        case .project, .session: return look == .bar ? .topLeading : .bottomLeading
+        case .context: return look == .bar ? .topTrailing : .bottomTrailing
         case .model, .agent, .theme: return .bottomTrailing
         }
     }
@@ -1005,6 +1204,7 @@ struct CodeTabView: View {
         switch alignment(p) {
         case .topLeading: return .topLeading
         case .topTrailing: return .topTrailing
+        case .bottomLeading: return .bottomLeading
         default: return .bottomTrailing
         }
     }
@@ -1025,55 +1225,8 @@ struct CodeTabView: View {
         }
     }
 
-    private var pickers: some View {
-        HStack(spacing: 6) {
-            Button { toggle(.project) } label: {
-                chip(icon: "folder", (oc.project as NSString).lastPathComponent, open: oc.picker == .project)
-            }
-            .buttonStyle(.plain).help(oc.project)
-            Button { toggle(.session) } label: {
-                chip(icon: nil, oc.drafting ? "New session" : (oc.current?.title ?? "Sessions"), open: oc.picker == .session)
-            }
-            .buttonStyle(.plain)
-            Spacer()
-            Button { oc.loadContext(); toggle(.context) } label: {
-                OCContextRing(fg: fg)
-                    .padding(.horizontal, 9).frame(height: 28)
-                    .background(OCStyle.surface(fg, active: oc.picker == .context))
-            }
-            .buttonStyle(.plain).help("Context usage")
-            iconButton("plus", help: "New session") { oc.startDraft() }
-            if !oc.isClaude {
-                iconButton("safari", help: "Open this session in OpenCode web") { oc.openWeb() }
-            }
-        }
-    }
-
     private func toggle(_ k: OpenCodeClient.PickerKind) {
         withAnimation(NotchView.morph) { oc.picker = oc.picker == k ? nil : k }
-    }
-
-    private func chip(icon: String?, _ text: String, open: Bool = false) -> some View {
-        HStack(spacing: 5) {
-            if let icon { Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(fg.opacity(0.85)) }
-            Text(text).font(.system(size: 12, weight: .semibold)).kerning(-0.2).lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-            Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(fg.opacity(0.7))
-                .padding(.leading, 2)
-        }
-        .foregroundStyle(fg)
-        .padding(.horizontal, 10).frame(height: 28)
-        .background(OCStyle.surface(fg, active: open))
-        .contentShape(Rectangle())
-    }
-
-    private func iconButton(_ symbol: String, help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(fg)
-                .frame(width: 28, height: 28)
-                .background(OCStyle.surface(fg))
-        }
-        .buttonStyle(.plain).help(help)
     }
 }
 
@@ -1164,67 +1317,6 @@ struct OCPillContent: View {
     }
 }
 
-
-/// Header pill on the Code tab: the session's agent and what it's doing, with a stop button.
-struct OCSessionPill: View {
-    let fg: Color
-    let bg: Color
-    @ObservedObject private var oc = OpenCodeClient.shared
-    @ObservedObject private var avatar = AgentAvatar.shared
-
-    var body: some View {
-        let busy = oc.currentBusy
-        // Santoryu: a dark green panel with ivory text and a moss status dot.
-        let accent = IslandColors.accent
-        let ink = accent != nil ? fg : bg
-        HStack(spacing: 9) {
-            if let accent {
-                if let img = avatar.image {
-                    // The user's own picture, from Settings; never bundled with the app.
-                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
-                        .frame(width: 24, height: 24).clipShape(Circle())
-                        .overlay(Circle().stroke(busy ? accent : fg.opacity(0.2), lineWidth: 1.5))
-                        .padding(.leading, -5)
-                } else {
-                    SantoryuEmblem()
-                        .frame(width: 24, height: 24)
-                        .overlay(Circle().stroke(busy ? accent : fg.opacity(0.2), lineWidth: 1.5))
-                        .padding(.leading, -5)
-                }
-            } else {
-                OpenCodeMark(color: bg).frame(width: 13, height: 16)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                Text("\(CodeAgentKind.current.title) · \(oc.currentAgentName)").font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                Text(status).font(.system(size: 10)).foregroundStyle(ink.opacity(0.6)).lineLimit(1)
-            }
-            .frame(maxWidth: 190, alignment: .leading)
-            if busy {
-                Rectangle().fill(ink.opacity(0.2)).frame(width: 1, height: 18)
-                Button { oc.interrupt() } label: {
-                    Image(systemName: "stop.fill").font(.system(size: 8))
-                        .frame(width: 20, height: 20)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(ink.opacity(0.45), lineWidth: 1))
-                }
-                .buttonStyle(.plain).help("Stop")
-            }
-        }
-        .foregroundStyle(ink)
-        .padding(.leading, 12).padding(.trailing, busy ? 7 : 14).frame(height: 32)
-        .background(Capsule().fill(accent != nil ? IslandColors.santoryuPanel : fg))
-        .overlay(Capsule().stroke(fg.opacity(accent != nil ? 0.12 : 0), lineWidth: 1))
-        .fixedSize()
-        .animation(.easeOut(duration: 0.15), value: busy)
-    }
-
-    private var status: String {
-        if !oc.forms.isEmpty { return "Has a question" }
-        if !oc.permissions.isEmpty { return "Needs permission" }
-        if let sid = oc.currentID, let a = oc.activity[sid] { return OCActivity.text(a) }
-        if oc.drafting { return "New session" }
-        return oc.current == nil ? "Not connected" : "Idle"
-    }
-}
 
 /// The OpenCode mark: a tall square frame with the lower half of its window filled in.
 /// The agent, drawn as a small character: a rounded head with two eyes and an antenna.

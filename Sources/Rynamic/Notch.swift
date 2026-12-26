@@ -967,10 +967,9 @@ struct NotchView: View {
         .onAppear { controlsOpen = false }
     }
 
-    /// Above the page in the newer looks: a new notification, the agent's state, a running timer or recording.
+    /// Above the page in the newer looks: a new notification, a running timer or recording.
     @ViewBuilder private func extras(timerOnHome: Bool) -> some View {
         if let p = model.peek { peekRow(p).transition(.move(edge: .top).combined(with: .opacity)) }
-        if model.tab == .code { OCSessionPill(fg: fg, bg: bg).transition(.opacity) }
         if activity.recordingStart != nil || (activity.timerActive && !(timerOnHome && model.tab == .home)) {
             ActivityCard(fg: fg).transition(.opacity)
         }
@@ -1176,10 +1175,6 @@ struct NotchView: View {
                     .transition(.opacity)
                 }
                 Spacer(minLength: 8)
-                if model.tab == .code && model.mode == .history {
-                    OCSessionPill(fg: fg, bg: bg).transition(.opacity)
-                    Spacer(minLength: 8)
-                }
             }
             if showHeaderControls {
                 SystemControls(fg: fg, bg: bg, active: $controlsOpen, hovering: model.hoverIdle,
