@@ -489,12 +489,6 @@ struct NotchView: View {
             && activity.hud == nil && activity.flash == nil && !activity.openCodeAttention && activity.recordingStart == nil
     }
 
-    /// The timer is the activity in the pill (same order as ActivityPill).
-    private var timerPillShown: Bool {
-        activity.timerActive && activity.incomingCall == nil && activity.hud == nil && activity.flash == nil
-            && !activity.openCodeAttention && activity.recordingStart == nil && activity.call == nil
-    }
-
     private var width: CGFloat { width(for: model.mode) }
 
     private func width(for mode: IslandMode) -> CGFloat {
@@ -667,20 +661,7 @@ struct NotchView: View {
                 .frame(height: activity.burst ? idleHeight + 26 : idleHeight + (showsThinking ? OCThinking.extraHeight : 0)
                        + (activity.incomingCall != nil && model.hoverIdle ? IncomingCallPill.hoverExtraHeight : 0)
                        + (callPillOpen ? CallPill.hoverExtraHeight : 0))
-                .background {
-                    if let f = activity.flash, activity.incomingCall == nil, activity.hud == nil {
-                        FlashClock(flash: f) { FlashWash(scene: $0, tint: f.tint(fg: fg, bg: bg), bg: bg) }
-                            .id(f.id).transition(.opacity)
-                    } else if activity.incomingCall == nil, let h = activity.hud {
-                        LevelWash(value: h.level, tint: h.tint(bg: bg)).id(h.kind).transition(.opacity)
-                    } else if timerPillShown {
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                            LevelWash(value: activity.timerTotal > 0 ? activity.timerLeft(at: ctx.date) / activity.timerTotal : 0,
-                                      tint: Color(hex: "#FF9F0A"), strength: 0.8, calm: true)
-                        }
-                        .transition(.opacity)
-                    }
-                }
+                .background { pillWash }
         } else if !model.hasNotch {
             HStack(spacing: 7) {
                 if logoSize > 0 {
@@ -698,6 +679,38 @@ struct NotchView: View {
             .frame(height: idleHeight)
             .background { IdleWash(fg: fg, bg: bg, hovered: model.hoverIdle && model.mode == .idle) }
         }
+    }
+
+    /// The color flowing behind the activity in the pill (same order as ActivityPill).
+    @ViewBuilder private var pillWash: some View {
+        Group {
+            if activity.incomingCall != nil {
+                RingWash(tint: IslandColors.green, bg: bg)
+            } else if let h = activity.hud {
+                LevelWash(value: h.level, tint: h.tint(bg: bg)).id(h.kind)
+            } else if let f = activity.flash {
+                FlashClock(flash: f) { FlashWash(scene: $0, tint: f.tint(fg: fg, bg: bg), bg: bg) }.id(f.id)
+            } else if activity.openCodeAttention {
+                RingWash(tint: IslandColors.themed(Color(hex: "#FF9F0A"), on: bg), bg: bg, beats: 6)
+            } else if activity.recordingStart != nil {
+                LevelWash(value: 1, tint: IslandColors.themed(Color(hex: "#FF453A"), on: bg), strength: 0.7, rises: true)
+            } else if activity.call != nil {
+                // Full while the mic is on, drained while muted.
+                LevelWash(value: CallMonitor.shared.muted == true ? 0 : 1, tint: IslandColors.green, strength: 0.8, rises: true)
+            } else if activity.timerActive {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    LevelWash(value: activity.timerTotal > 0 ? activity.timerLeft(at: ctx.date) / activity.timerTotal : 0,
+                              tint: Color(hex: "#FF9F0A"), strength: 0.8, creeps: true)
+                }
+            } else if activity.openCodeBusy {
+                AgentWash(fg: fg, bg: bg)
+            } else if activity.quranActive {
+                QuranWash(fg: fg)
+            } else if activity.musicActive {
+                MusicWash(fg: fg, bg: bg)
+            }
+        }
+        .transition(.opacity)
     }
 
     // MARK: - Compact

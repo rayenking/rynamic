@@ -48,7 +48,7 @@ struct OCActivityIcon: View {
     var size: CGFloat = 13
 
     var body: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             icon(t).frame(width: size * 1.35, height: size)
         }

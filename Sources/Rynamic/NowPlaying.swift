@@ -7,7 +7,9 @@ final class NowPlaying: ObservableObject {
 
     @Published private(set) var title = ""
     @Published private(set) var artist = ""
-    @Published private(set) var artwork: NSImage?
+    @Published private(set) var artwork: NSImage? { didSet { artworkColor = artwork.flatMap(Self.mainColor) } }
+    /// The artwork's most colorful tone; nil when it is mostly gray.
+    private(set) var artworkColor: (hue: Double, saturation: Double, brightness: Double)?
     @Published private(set) var isPlaying = false
     @Published private(set) var duration: Double = 0
     @Published private(set) var bundleID = ""
@@ -86,6 +88,31 @@ final class NowPlaying: ObservableObject {
     func openApp() {
         guard !bundleID.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: .init())
+    }
+
+    /// Averages a tiny copy of the image, counting vivid pixels more.
+    static func mainColor(_ image: NSImage) -> (hue: Double, saturation: Double, brightness: Double)? {
+        let n = 16
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let ctx = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+        guard let px = ctx.data?.bindMemory(to: UInt8.self, capacity: n * n * 4) else { return nil }
+        // Hue is an angle: add up directions, so reds on both ends of the scale don't cancel out.
+        var x = 0.0, y = 0.0, sat = 0.0, bri = 0.0, total = 0.0
+        for i in 0..<(n * n) {
+            let c = NSColor(srgbRed: CGFloat(px[i * 4]) / 255, green: CGFloat(px[i * 4 + 1]) / 255,
+                            blue: CGFloat(px[i * 4 + 2]) / 255, alpha: 1)
+            let s = Double(c.saturationComponent), b = Double(c.brightnessComponent), h = Double(c.hueComponent) * 2 * .pi
+            let weight = s * s * b
+            x += cos(h) * weight; y += sin(h) * weight
+            sat += s * weight; bri += b * weight; total += weight
+        }
+        guard total > Double(n * n) * 0.01 else { return nil }
+        let hue = atan2(y, x) / (2 * .pi)
+        return (hue < 0 ? hue + 1 : hue, sat / total, bri / total)
     }
 
     static func time(_ t: Double) -> String {
