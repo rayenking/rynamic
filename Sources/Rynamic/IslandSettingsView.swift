@@ -8,6 +8,8 @@ struct IslandSettingsView: View {
     let openFull: () -> Void
 
     @AppStorage("islandStyle") private var islandStyle = "notch"
+    @AppStorage(IslandLook.key) private var lookID = IslandLook.standard.rawValue
+    @Environment(\.islandLook) private var look
     @AppStorage(IslandColors.modeKey) private var colorMode = "reverse"
     @AppStorage(IslandColors.customKey) private var customColor = IslandColors.defaultCustom
     @AppStorage(IslandColors.savedKey) private var savedColors = ""
@@ -96,7 +98,10 @@ struct IslandSettingsView: View {
         switch page {
             case "style":
                     card("Appearance") {
-                        line("Style") {
+                        line("Layout") {
+                            Segments(fg: fg, selection: $lookID, options: IslandLook.allCases.map { ($0.title, $0.rawValue) })
+                        }
+                        line(look == .classic ? "Style" : "Shape") {
                             Segments(fg: fg, selection: $islandStyle,
                                      options: [("Notch", "notch"), ("Island", "island")])
                         }
@@ -152,7 +157,7 @@ struct IslandSettingsView: View {
                         line("Shelf (files)") { Switch(fg: fg, bg: bg, isOn: $tabShelf) }
                         line("Calendar") { Switch(fg: fg, bg: bg, isOn: $homeCalendar) }
                         line("Camera mirror") { Switch(fg: fg, bg: bg, isOn: $homeMirror) }
-                        line("Menu") { Switch(fg: fg, bg: bg, isOn: $tabMenu) }
+                        line("Tools") { Switch(fg: fg, bg: bg, isOn: $tabMenu) }
                         line("Volume & brightness icons") { Switch(fg: fg, bg: bg, isOn: $headerControls) }
                     }
             case "code":
@@ -271,7 +276,7 @@ struct IslandSettingsView: View {
                         line("Open on hover") { Switch(fg: fg, bg: bg, isOn: $hoverExpand) }
                         line("Haptic feedback") { Switch(fg: fg, bg: bg, isOn: $hapticFeedback) }
                     }
-                    card("Menu") {
+                    card("Tools") {
                         line("Screenshot") {
                             Segments(fg: fg, selection: $screenshotMode,
                                      options: [("Save", "file"), ("Clipboard", "clipboard"), ("Both", "both")])
@@ -364,14 +369,18 @@ struct IslandSettingsView: View {
 
     private func card<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(.system(size: 9.5, weight: .semibold)).kerning(0.6)
-                .foregroundStyle(fg.opacity(0.5))
+            if look == .classic {
+                Text(title.uppercased())
+                    .font(.system(size: 9.5, weight: .semibold)).kerning(0.6)
+                    .foregroundStyle(fg.opacity(0.5))
+            } else {
+                Text(title).font(.system(size: 14, weight: .bold))
+            }
             content()
         }
-        .padding(10)
+        .padding(look == .flow ? 2 : look == .tiles ? 14 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fg.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: look == .tiles ? 18 : 12, style: .continuous).fill(fg.opacity(look == .flow ? 0 : look == .tiles ? 0.08 : 0.06)))
     }
 
     private func line<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {

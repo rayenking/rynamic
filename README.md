@@ -1,13 +1,10 @@
-<p align="center"><img src="assets/icon.png" width="128" alt="Rynamic"></p>
-
-<h1 align="center">Rynamic</h1>
-
-<p align="center">A <i>Dynamic Island</i> for your Mac: notifications, live activities, media and quick tools in one small island at the top of the screen.</p>
+<p align="center"><img src="docs/images/hero.png" width="900" alt="Rynamic, a Dynamic Island for your Mac"></p>
 
 <p align="center">
-  <img src="docs/demo.gif" width="800" alt="Rynamic demo: messages, music, calls, timers and a coding agent in one island">
-  <br>
-  <sub><a href="docs/demo.mp4">Watch the video (MP4)</a> · <a href="docs/demo-short.mp4">vertical version</a></sub>
+  <a href="#build-and-install"><b>Install</b></a> &nbsp;&nbsp;
+  <a href="#features"><b>Features</b></a> &nbsp;&nbsp;
+  <a href="docs/demo.mp4"><b>Watch the video</b></a> &nbsp;&nbsp;
+  <a href="#app-bridge"><b>App bridge</b></a>
 </p>
 
 Rynamic shows notifications from every app in a small island at the top center of the
@@ -18,51 +15,79 @@ a chat with a coding agent on your Mac: [OpenCode](https://opencode.ai) or
 
 Written in Swift with SwiftUI and AppKit. Free and open source under the MIT License.
 
-## Screenshots
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/images/notification.png" width="400"><br><sub>A new notification</sub></td>
-    <td align="center"><img src="docs/images/detail.png" width="420"><br><sub>Open, reply or close</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/history.png" width="420"><br><sub>Notification history</sub></td>
-    <td align="center"><img src="docs/images/menu.png" width="420"><br><sub>Quick tools</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/code.png" width="420"><br><sub>Code tab: chat with OpenCode</sub></td>
-    <td align="center"><img src="docs/images/settings-code.png" width="420"><br><sub>Settings → Code: install and run OpenCode</sub></td>
-  </tr>
-  <tr>
-    <td align="center" colspan="2"><img src="docs/images/code-context.png" width="860"><br><sub>Context card beside the island</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/settings.png" width="420"><br><sub>Settings inside the island</sub></td>
-    <td align="center"><img src="docs/images/timer-card.png" width="420"><br><sub>A running timer</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/shelf.png" width="420"><br><sub>File shelf with AirDrop</sub></td>
-    <td align="center">
-      <img src="docs/images/idle.png" width="142"><br><sub>Idle</sub><br><br>
-      <img src="docs/images/code-busy.png" width="198"><br><sub>Agent at work</sub><br><br>
-      <img src="docs/images/volume.png" width="200"><br><sub>Volume HUD</sub><br><br>
-      <img src="docs/images/timer.png" width="170"><br><sub>Timer</sub>
-    </td>
-  </tr>
-</table>
-
-### Flowing color
-
 <p align="center">
-  <img src="docs/images/alerts.gif" width="720" alt="Short alerts">
-  <br><sub>Short alerts</sub>
+  <img src="docs/demo.gif" width="800" alt="Rynamic demo: messages, music, calls, timers and a coding agent in one island">
+  <br>
+  <sub><a href="docs/demo.mp4">Watch the video with sound (MP4)</a> · <a href="docs/demo-short.mp4">vertical version</a></sub>
 </p>
 
-<p align="center">
-  <img src="docs/images/activity-pills.png" width="49%" alt="Activities">
-  <img src="docs/images/agent-pills.png" width="49%" alt="Coding agent">
-  <br><sub>Music, recitation, calls, timer and recording · what the coding agent is doing</sub>
-</p>
+## Pick a layout
+
+<p align="center"><img src="docs/images/layouts.png" width="900" alt="The Flow, Tiles and Classic layouts"></p>
+
+Switch any time in **Settings → Look**, or in the island's own gear tab. All three have the
+same features.
+
+<br>
+
+<img src="docs/images/home-tiles.png" width="54%" align="right" alt="Home in the Tiles layout">
+
+### Everything at a glance
+
+Tiles puts the song, a timer or the battery, your next event, a Quran verse, volume and
+brightness on one page. Drag a level tile up or down to set it.
+
+<br clear="all">
+<br>
+
+<img src="docs/images/reply.png" width="54%" align="left" hspace="24" alt="Notifications in the Flow layout">
+
+### Answer from the island
+
+Read a message, reply, or clear it without leaving what you are doing. Notifications from
+the same person stack up like on iPhone.
+
+<br clear="all">
+<br>
+
+<img src="docs/images/pills.png" width="54%" align="right" alt="Small islands with music and a timer">
+
+### Small when you are busy
+
+A song, a timer, a call or a coding agent stays in view as a small pill. In Tiles, a second
+one gets its own circle beside it; click it to open that one.
+
+<br clear="all">
+<br>
+
+<img src="docs/images/activity-pills.png" width="54%" align="left" hspace="24" alt="Activities filling the island with color">
+
+### Color that means something
+
+The island fills with how far the song is, how loud the sound is, or how long the timer has
+left, then rests to stay light on the CPU.
+
+<br clear="all">
+<br>
+
+<img src="docs/images/agent-pills.png" width="54%" align="right" alt="What the coding agent is doing">
+
+### Your coding agent, live
+
+See what OpenCode or Claude Code is reading, editing or running, and answer when it asks.
+
+<br clear="all">
+<br>
+
+### Settings that show you the result
+
+<p align="center"><img src="docs/images/settings-window.png" width="900" alt="The Settings window with a live preview"></p>
+
+<details>
+<summary><b>More screenshots</b></summary>
+<br>
+
+<p align="center"><img src="docs/images/alerts.gif" width="720" alt="Short alerts"><br><sub>Short alerts</sub></p>
 
 <p align="center">
   <img src="docs/images/level-pills.png" width="49%" alt="Levels">
@@ -70,13 +95,11 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   <br><sub>Volume, brightness and the idle battery · charging colors</sub>
 </p>
 
-<p align="center">
-  <img src="docs/images/island-slider.png" width="720" alt="Slider">
-  <br><sub>The whole island as a slider</sub>
-</p>
+<p align="center"><img src="docs/images/island-slider.png" width="720" alt="Slider"><br><sub>The whole island as a slider</sub></p>
 
-<details>
-<summary>Every alert, frame by frame</summary>
+<p align="center"><img src="docs/images/code.png" width="640" alt="Code tab"><br><sub>Code tab: chat with OpenCode</sub></p>
+
+<p align="center"><img src="docs/images/code-context.png" width="860" alt="Context card"><br><sub>Context card beside the island</sub></p>
 
 <p align="center"><img src="docs/images/charging-frames-light.png" width="860" alt="Battery alerts on a light island"></p>
 <p align="center"><img src="docs/images/charging-frames-dark.png" width="860" alt="Battery alerts on a dark island"></p>
@@ -104,7 +127,10 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   back to the app itself.
 
 **Island**
-- Two styles: **Notch** (attached to the top) or **Dynamic Island** (floating pill).
+- Three layouts: **Flow** (one row of tabs, and the song, verse, timer or latest app fills
+  the island with its color; drag sideways on it to seek the song), **Tiles** (Home as
+  tiles, tabs in a dock at the bottom) and **Classic**.
+- Two shapes: **Notch** (attached to the top) or **Dynamic Island** (floating pill).
 - Colors: reverse of the system theme, match system, or custom (with a saved palette).
 - Adjustable idle width, height, logo size and tab icon size.
 - Idle widgets: battery (with optional percentage), clock, date, notification count.
@@ -112,11 +138,13 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   when the cursor reaches the top. Open on hover and haptic feedback (optional).
 - Two-finger swipe over the idle island sets the volume: up or right for louder, down or
   left for quieter (optional, with a reverse switch).
-- Everything is configurable inside the island itself (gear tab).
+- Settings open in the island itself (gear tab) or in a window with a live preview of the
+  island: idle, with music, charging, with the volume, and open.
 
 **Tabs**
-- **Home**: Now Playing (artwork, controls, seek bar) and a Quran card; switch with the
-  dots, or let it show music while something plays and the Quran otherwise.
+- **Home**: Now Playing and a Quran verse. Tiles shows them together with your next event
+  and the levels; the other layouts switch with the dots, or show music while something
+  plays and the Quran otherwise.
 - **Quran** (on Home): a verse of the day (every day, random or in order), and a reader
   with surah search (by name, number or meaning, typos allowed), bookmarks and
   "Continue reading". Recitation from 16 reciters, played as one file per surah so
@@ -129,7 +157,7 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 - **Shelf**: drop files on the island to hold them, drag them out later, or send them
   with AirDrop.
 - **Code**: chat with OpenCode (see below).
-- **Menu**: capture area or screen (save, copy to clipboard, or both), record the screen,
+- **Tools**: capture area or screen (save, copy to clipboard, or both), record the screen,
   screenshot toolbar, color picker, sleep display, Notification Center and a timer.
 
 **Live activities**
@@ -285,7 +313,7 @@ rm key.pem id.p12 cert.cnf
 | **Accessibility** | Reading and hiding system banners, Open and Reply, replacing the system HUD | For Instant mode |
 | **Calendars** | Showing events on the Calendar tab | Optional |
 | **Camera** | The Mirror tab | Optional |
-| **Screen Recording** | Screen recording from the Menu tab, and app icons for iPhone notifications | Optional |
+| **Screen Recording** | Screen recording from the Tools tab, and app icons for iPhone notifications | Optional |
 
 Grant them in **System Settings → Privacy & Security**, then reopen Rynamic.
 
@@ -394,7 +422,7 @@ never their contents.
 ## Demo mode
 
 The screenshots are taken from the real app in **demo mode**, which ignores real notifications
-and shows sample ones. The video at the top is animated from those pictures
+and shows sample ones. The video near the top is animated from pictures of it
 ([`docs/film`](docs/film), Python). An earlier, longer demo puts a recording of the island on a
 drawn MacBook ([`docs/video`](docs/video), Remotion).
 
@@ -405,13 +433,7 @@ open -a Rynamic --args --demo
 For that recording, `backdrop:key` puts a solid magenta backdrop behind the island so it
 can be keyed out and placed on the drawn screen.
 
-To start demo mode:
-
-```sh
-open -a Rynamic --args --demo
-```
-
-The island is then driven by distributed notifications (see
+The island is driven by distributed notifications (see
 [`DemoMode.swift`](Sources/Rynamic/DemoMode.swift) for the commands), for example:
 
 ```sh

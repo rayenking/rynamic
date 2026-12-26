@@ -4,6 +4,8 @@ import SwiftUI
 /// volume, brightness, the battery behind the idle pill, a timer. It only moves when the value
 /// changes, then rests, so it costs nothing while the island is idle.
 struct LevelWash: View {
+    /// Flow paints a bolder, more even color.
+    @Environment(\.islandLook) private var look
     let value: Double
     let tint: Color
     var strength: Double = 1
@@ -31,7 +33,8 @@ struct LevelWash: View {
     }
 
     private func shade(_ from: Double, _ to: Double) -> LinearGradient {
-        LinearGradient(colors: [tint.opacity(min(1, from * strength)), tint.opacity(min(1, to * strength))],
+        let bold = look == .flow
+        return LinearGradient(colors: [tint.opacity(min(1, (bold ? to * 1.05 : from) * strength)), tint.opacity(min(1, to * (bold ? 1.4 : 1) * strength))],
                        startPoint: .leading, endPoint: UnitPoint(x: max(0.05, value), y: 0.5))
     }
 
@@ -69,9 +72,9 @@ struct WaveEdge: Shape {
         let rough = min(1, max(0, target - kick))
         // Flatten the wave near the ends, so an empty or full level has a clean edge.
         let room = min(1, level * 12)
-        let amp = r.height * 0.13 * (0.25 + 0.75 * rough) * room
+        let amp = min(9, r.height * 0.13) * (0.25 + 0.75 * rough) * room
         let phase = back ? 1.5 - kick * 4 : kick * 5
-        let edge = r.width * level + (back ? r.height * 0.12 * room : 0) + (level > 0.97 ? amp * 2 : 0)
+        let edge = r.width * level + (back ? min(9, r.height * 0.12) * room : 0) + (level > 0.97 ? amp * 2 : 0)
         return Path { p in
             p.move(to: r.origin)
             for i in 0...16 {
@@ -122,10 +125,7 @@ struct MusicWash: View {
     }
 
     private var tint: Color {
-        guard let c = np.artworkColor else { return fg.opacity(0.7) }
-        // Deeper on light islands, brighter on dark ones, so it shows on both.
-        let light = IslandColors.foreground(for: bg) == .black
-        return Color(hue: c.hue, saturation: max(0.45, c.saturation), brightness: light ? min(0.65, c.brightness) : max(0.85, c.brightness))
+        PictureTint.wash(np.artworkColor, fg: fg, bg: bg)
     }
 }
 

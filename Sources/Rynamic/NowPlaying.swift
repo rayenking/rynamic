@@ -71,6 +71,18 @@ final class NowPlaying: ObservableObject {
         bundleID = p.bundleIdentifier ?? ""
     }
 
+    /// Demo mode: a made-up song.
+    private(set) var isSample = false
+
+    func demoSong(_ on: Bool) {
+        isSample = on
+        withAnimation(NotchView.morph) {
+            title = on ? "Night Drive" : ""; artist = on ? "Lena Hart" : ""; isPlaying = on
+            artwork = on ? SampleArt.image : nil
+        }
+        duration = on ? 222 : 0; elapsedAt = 102; stamp = Date(); rate = 0; bundleID = ""
+    }
+
     func elapsed(at now: Date) -> Double {
         let e = elapsedAt + (isPlaying ? now.timeIntervalSince(stamp) * max(rate, 0) : 0)
         return duration > 0 ? min(max(0, e), duration) : max(0, e)
@@ -225,5 +237,25 @@ struct SeekBar: View {
         }
         .frame(height: 10)
         .animation(.easeOut(duration: 0.12), value: drag == nil)
+    }
+}
+
+/// Cover for the made-up song in demo mode and in Settings' preview: a road at sunset.
+enum SampleArt {
+    static let image = NSImage(size: NSSize(width: 160, height: 160), flipped: true) { _ in
+        func fill(_ hex: String, _ p: NSBezierPath) { NSColor(Color(hex: hex)).setFill(); p.fill() }
+        func shape(_ pts: [(CGFloat, CGFloat)]) -> NSBezierPath {
+            let p = NSBezierPath()
+            for (i, q) in pts.enumerated() { i == 0 ? p.move(to: NSPoint(x: q.0, y: q.1)) : p.line(to: NSPoint(x: q.0, y: q.1)) }
+            p.close()
+            return p
+        }
+        fill("#3B2064", NSBezierPath(rect: NSRect(x: 0, y: 0, width: 160, height: 160)))
+        fill("#F2A65A", NSBezierPath(ovalIn: NSRect(x: 74, y: 26, width: 68, height: 68)))
+        fill("#251243", shape([(0, 108), (36, 82), (64, 108)]))
+        fill("#251243", shape([(100, 108), (132, 88), (160, 108)]))
+        fill("#8C3A78", NSBezierPath(rect: NSRect(x: 0, y: 108, width: 160, height: 52)))
+        fill("#F6D9B8", shape([(68, 160), (78, 108), (84, 108), (94, 160)]))
+        return true
     }
 }

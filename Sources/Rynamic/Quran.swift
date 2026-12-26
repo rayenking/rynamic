@@ -705,7 +705,7 @@ final class QuranStore: ObservableObject {
 
 /// Arabic text, right-aligned. While it is recited, the current word is colored,
 /// words already read stay full and the rest are dimmed (like subtitles).
-private struct ArabicText: View {
+struct ArabicText: View {
     let text: String
     let size: CGFloat
     var lines: Int? = nil
@@ -1227,7 +1227,7 @@ private struct ReciterPicker: View {
 }
 
 /// Placeholder verses with a moving shine while a surah downloads.
-private struct QuranLoading: View {
+struct QuranLoading: View {
     let fg: Color
     let rows: Int
     let label: String

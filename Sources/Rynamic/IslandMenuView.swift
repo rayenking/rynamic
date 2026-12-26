@@ -16,33 +16,28 @@ struct IslandMenuView: View {
 
     @ObservedObject private var center = ActivityCenter.shared
     @State private var pickingTimer = false
+    @Environment(\.islandLook) private var look
 
     private var items: [Item] {
         [
             Item(title: "Capture area", symbol: "rectangle.dashed") { IslandActions.screenshot(interactive: true) },
-            Item(title: "Capture screen", symbol: "camera.viewfinder") { IslandActions.screenshot(interactive: false) },
+            Item(title: look == .classic ? "Capture screen" : "Full screen", symbol: "camera.viewfinder") { IslandActions.screenshot(interactive: false) },
             center.recordingStart == nil
-                ? Item(title: "Record screen", symbol: "record.circle") { ActivityCenter.shared.startRecording() }
+                ? Item(title: look == .classic ? "Record screen" : "Record", symbol: "record.circle") { ActivityCenter.shared.startRecording() }
                 : Item(title: "Stop recording", symbol: "stop.circle.fill") { ActivityCenter.shared.stopRecording() },
             Item(title: "Screenshot tool", symbol: "camera.metering.matrix") { IslandActions.openScreenshotToolbar() },
             Item(title: "Pick color", symbol: "eyedropper") { IslandActions.pickColor() },
-            Item(title: "Sleep display", symbol: "moon.fill") { IslandActions.sleepDisplay() },
+            Item(title: look == .classic ? "Sleep display" : "Sleep", symbol: "moon.fill") { IslandActions.sleepDisplay() },
             Item(title: "Notif Center", symbol: "list.bullet.rectangle") { IslandActions.openNotificationCenter() },
         ]
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                ForEach(items) { item in
-                    tile(item.title, item.symbol) {
-                        collapse()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { item.run() }
-                    }
-                }
-                tile(center.timerActive ? "Timer on" : "Timer", "timer", highlighted: pickingTimer) {
-                    withAnimation(NotchView.morph) { pickingTimer.toggle() }
-                }
+            switch look {
+            case .classic: classic
+            case .flow: circles
+            case .tiles: bento
             }
             if pickingTimer {
                 TimerPicker(fg: fg,
@@ -58,6 +53,92 @@ struct IslandMenuView: View {
             }
         }
         .foregroundStyle(fg)
+    }
+
+    private var classic: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+            ForEach(items) { item in
+                tile(item.title, item.symbol) {
+                    collapse()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { item.run() }
+                }
+            }
+            tile(center.timerActive ? "Timer on" : "Timer", "timer", highlighted: pickingTimer) {
+                withAnimation(NotchView.morph) { pickingTimer.toggle() }
+            }
+        }
+    }
+
+    private func run(_ item: Item) {
+        collapse()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { item.run() }
+    }
+
+    private func toggleTimer() { withAnimation(NotchView.morph) { pickingTimer.toggle() } }
+    private var timerTitle: String { center.timerActive ? "Timer on" : "Timer" }
+
+    // Flow: round buttons on the island itself.
+
+    private var circles: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
+            ForEach(Array(items.enumerated()), id: \.offset) { i, item in circle(item.title, item.symbol, red: i == 2) { run(item) } }
+            circle(timerTitle, "timer", on: pickingTimer, action: toggleTimer)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func circle(_ title: String, _ symbol: String, red: Bool = false, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(red ? .white : on ? IslandColors.foreground(for: fg) : fg)
+                    .frame(width: 46, height: 46)
+                    .background(Circle().fill(red ? Color(hex: "#D7372B") : fg.opacity(on ? 1 : 0.09)))
+                Text(title).font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // Tiles: the three most used are large.
+
+    private var bento: some View {
+        let all = items
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                big(all[0].title, all[0].symbol) { run(all[0]) }
+                big(all[2].title, all[2].symbol, fill: Color(hex: "#C93C30"), ink: .white) { run(all[2]) }
+                big(timerTitle, "timer", fill: Color(hex: "#F0A046"), ink: Color(hex: "#1C1206"), action: toggleTimer)
+            }
+            HStack(spacing: 8) {
+                ForEach([1, 3, 4, 5], id: \.self) { i in
+                    Button { run(all[i]) } label: {
+                        Tile(fill: fg.opacity(0.08), ink: fg, height: 76, padding: 0) {
+                            Image(systemName: all[i].symbol).font(.system(size: 17, weight: .medium))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help(all[i].title).accessibilityLabel(all[i].title)
+                }
+                big(all[6].title, all[6].symbol) { run(all[6]) }.frame(width: 133)
+            }
+        }
+    }
+
+    private func big(_ title: String, _ symbol: String, fill: Color? = nil, ink: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Tile(fill: fill ?? fg.opacity(0.08), ink: ink ?? fg, height: 76) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(height: 20)
+                    Spacer(minLength: 0)
+                    Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private func tile(_ title: String, _ symbol: String, highlighted: Bool = false,

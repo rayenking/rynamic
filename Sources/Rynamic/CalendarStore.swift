@@ -44,15 +44,30 @@ final class CalendarStore: ObservableObject {
         reload()
     }
 
+    /// What's on next today; only read when Calendar access was already given (never asks).
+    @Published private(set) var next: Item?
+
+    func refreshNext() {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return }
+        let now = Date(), end = Calendar.current.startOfDay(for: now).addingTimeInterval(86_400)
+        next = store.events(matching: store.predicateForEvents(withStart: now, end: end, calendars: nil))
+            .filter { !$0.isAllDay && $0.endDate > now }
+            .min { $0.startDate < $1.startDate }
+            .map(Self.item)
+    }
+
+    private static func item(_ e: EKEvent) -> Item {
+        Item(id: e.eventIdentifier ?? UUID().uuidString, title: e.title ?? "(untitled)", start: e.startDate, end: e.endDate,
+             allDay: e.isAllDay, color: Color(nsColor: e.calendar.color ?? .systemBlue))
+    }
+
     func reload() {
         guard access == true else { return }
         let end = Calendar.current.date(byAdding: .day, value: 1, to: selected)!
         let pred = store.predicateForEvents(withStart: selected, end: end, calendars: nil)
         items = store.events(matching: pred)
             .sorted { ($0.isAllDay ? 0 : 1, $0.startDate) < ($1.isAllDay ? 0 : 1, $1.startDate) }
-            .map { Item(id: $0.eventIdentifier ?? UUID().uuidString, title: $0.title ?? "(untitled)",
-                        start: $0.startDate, end: $0.endDate, allDay: $0.isAllDay,
-                        color: Color(nsColor: $0.calendar.color ?? .systemBlue)) }
+            .map(Self.item)
     }
 
     /// 7 days centered on today.

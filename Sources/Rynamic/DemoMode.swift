@@ -8,7 +8,7 @@ import AppKit
 ///       $.NSDistributedNotificationCenter.defaultCenter
 ///         .postNotificationNameObjectUserInfoDeliverImmediately("dev.rynamic.demo", "open:home", $(), true)'
 ///
-/// Commands: seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, ocform[:off], timer:<seconds>, stoptimer, charging, flash:<kind>, volume,
+/// Commands: seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, ocform[:off], timer:<seconds>, stoptimer, charging, flash:<kind>, volume, look:<name>, song[:off],
 /// shoot:<path> (captures the island window; needs Screen Recording).
 enum DemoMode {
     static let isOn = CommandLine.arguments.contains("--demo")
@@ -127,6 +127,10 @@ enum DemoMode {
             default: .battery(.charging, percent: 82)
             }
             ActivityCenter.shared.show(f, seconds: 3.4)
+        case "look":
+            UserDefaults.standard.set(parts.count > 1 ? parts[1] : IslandLook.standard.rawValue, forKey: IslandLook.key)
+        case "song":
+            NowPlaying.shared.demoSong(parts.count < 2 || parts[1] != "off")
         case "volume":
             ActivityCenter.shared.showHUD(.init(kind: .volume, value: 0.6, muted: false))
         case "backdrop":

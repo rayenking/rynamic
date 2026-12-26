@@ -49,7 +49,7 @@ final class ActivityCenter: ObservableObject {
     var timerActive: Bool { timerEnd != nil || timerPausedLeft != nil }
     var timerPaused: Bool { timerPausedLeft != nil }
     /// Music also shows in the idle pill ("nowPlayingPill" setting).
-    var musicActive: Bool { !DemoMode.isOn && NowPlaying.shared.hasTrack && NowPlaying.shared.isPlaying && d.bool(forKey: "nowPlayingPill") }
+    var musicActive: Bool { (!DemoMode.isOn || NowPlaying.shared.isSample) && NowPlaying.shared.hasTrack && NowPlaying.shared.isPlaying && d.bool(forKey: "nowPlayingPill") }
     /// OpenCode agent working / waiting for a permission ("laOpenCode" setting).
     var openCodeBusy: Bool { d.bool(forKey: "laOpenCode") && OpenCodeClient.shared.pillSession != nil }
     var openCodeAttention: Bool { d.bool(forKey: "laOpenCode") && OpenCodeClient.shared.needsYou }
@@ -477,7 +477,9 @@ struct ActivityPill: View {
     @ObservedObject private var quran = QuranStore.shared
 
     private var k: CGFloat { big ? 1.55 : 1 }
-    private let orange = Color(hex: "#FF9F0A")
+    /// Flow paints the pill orange already.
+    private var orange: Color { look == .flow ? fg : Color(hex: "#FF9F0A") }
+    @Environment(\.islandLook) private var look
     let bg: Color
 
     /// Which activity is showing. A new one replaces the old: the old content leaves quickly

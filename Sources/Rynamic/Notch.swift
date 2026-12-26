@@ -32,7 +32,28 @@ enum IslandPage: Equatable, CaseIterable {
 final class NotchModel: ObservableObject {
     @Published var tab: IslandPage = .notifs
     @Published var current: NotifItem?
-    @Published var mode: IslandMode = .idle
+    @Published var mode: IslandMode = .idle {
+        didSet {
+            guard mode == .idle, homePage != nil else { return }
+            // After the island has shrunk, so the page doesn't change on its way out.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                if self?.mode == .idle { self?.homePage = nil }
+            }
+        }
+    }
+    /// Picked with Home's dots; forgotten when the island closes.
+    @Published var homePage: HomePage?
+    /// Home shows one of these ("homeCard": music while something plays, otherwise the verse).
+    var shownHomePage: HomePage {
+        let timer = ActivityCenter.shared.timerActive && IslandLook.current != .classic
+        if let p = homePage, p != .timer || timer { return p }
+        if timer { return .timer }
+        switch UserDefaults.standard.string(forKey: "homeCard") {
+        case "music": return .music
+        case "quran": return .quran
+        default: return NowPlaying.shared.hasTrack ? .music : .quran
+        }
+    }
     @Published var history: [NotifItem] = []
     @Published var replying = false
     @Published var replyText = ""
@@ -234,6 +255,11 @@ final class NotchModel: ObservableObject {
     var islandRect: CGRect = .zero { didSet { onIslandRectChange?() } }
     /// A card shown beside the island (Code tab context panel), in the window's coordinates; .zero = none.
     var sideRect: CGRect = .zero
+    /// The second activity's circle beside the pill (Tiles), in the window's coordinates; .zero = none.
+    var satelliteRect: CGRect {
+        satelliteSize == 0 ? .zero : CGRect(x: islandRect.maxX, y: islandRect.minY, width: satelliteSize + 6, height: satelliteSize)
+    }
+    var satelliteSize: CGFloat = 0 { didSet { if satelliteSize != oldValue { onIslandRectChange?() } } }
     var onIslandRectChange: (() -> Void)?
 
     /// Click outside the island: close the open view (unless typing a reply).
@@ -293,6 +319,29 @@ final class NotchModel: ObservableObject {
         case .compact: mode = .detail; hideWork?.cancel()
         case .detail, .history: break
         }
+    }
+
+    /// A click on the second activity's circle.
+    func openSecond(_ kind: ActivityCenter.Ongoing) {
+        switch kind {
+        case .agent where IslandPage.code.isShown: tab = .code
+        case .timer, .music, .quran:
+            guard IslandPage.home.isShown else { tapIsland(); return }
+            tab = .home
+            homePage = kind == .timer ? .timer : kind == .music ? .music : .quran
+        default: tapIsland(); return
+        }
+        mode = .history
+        haptic()
+        scheduleHide()
+    }
+
+    /// Reply straight from the list: opens the notification with its reply field.
+    func reply(to item: NotifItem) {
+        resetReply()
+        current = item
+        mode = .detail
+        startReply()
     }
 
     func open(_ item: NotifItem) {
@@ -431,6 +480,8 @@ struct NotchView: View {
     @AppStorage("tabIconSize") private var tabIconSize = 13.0
     @AppStorage("homeCalendar") private var showCalendarTab = true
     @State private var controlsOpen = false
+    @AppStorage(IslandLook.key) private var lookID = IslandLook.standard.rawValue
+    private var look: IslandLook { IslandLook(rawValue: lookID) ?? .standard }
     @AppStorage("tabHome") private var showHomeTab = true
     @AppStorage("tabNotifs") private var showNotifsTab = true
     @AppStorage("tabShelf") private var showShelfTab = true
@@ -467,10 +518,10 @@ struct NotchView: View {
     }
     private var shape: AnyShape {
         if floating {
-            return AnyShape(RoundedRectangle(cornerRadius: model.expanded ? 24 : (activity.burst ? (idleHeight + 26) / 2 : idleHeight / 2),
+            return AnyShape(RoundedRectangle(cornerRadius: model.expanded ? look.radius : (activity.burst ? (idleHeight + 26) / 2 : idleHeight / 2),
                                              style: .continuous))
         }
-        let r: CGFloat = model.expanded ? 22 : (activity.burst ? 20 : 10)
+        let r: CGFloat = model.expanded ? look.radius - 2 : (activity.burst ? 20 : 10)
         return AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: r, bottomTrailingRadius: r))
     }
 
@@ -505,11 +556,24 @@ struct NotchView: View {
         case .detail: return NotchMetrics.detailWidth
         case .history:
             if controlsOpen { return NotchMetrics.controlsWidth }
-            if model.tab == .code { return CGFloat(codeWidth) }
+            let bar = look == .flow ? flowBarWidth : 0
+            if model.tab == .code { return max(CGFloat(codeWidth), bar) }
+            if look != .classic { return max(NotchMetrics.detailWidth, bar) }
             let hasCard = activity.timerActive || activity.recordingStart != nil
             return model.tab == .notifs && model.history.isEmpty && !hasCard
                 ? max(NotchMetrics.emptyHistoryWidth, tabBarWidth) : NotchMetrics.detailWidth
         }
+    }
+
+    private var tabs: [TabInfo] {
+        let on: [IslandPage: Bool] = [.home: showHomeTab, .notifs: showNotifsTab, .shelf: showShelfTab, .calendar: showCalendarTab,
+                                      .mirror: showMirrorTab, .code: showCodeTab, .menu: showMenuTab]
+        return TabInfo.all.filter { on[$0.page] ?? true }
+    }
+
+    /// Flow keeps the tabs, volume, brightness and battery on one row.
+    private var flowBarWidth: CGFloat {
+        FlowTabs.width(count: tabs.count, size: tabIconSize) + (showHeaderControls ? 54 : 0) + 72 + 28
     }
 
     /// Narrowest island that fits the tab bar: the tabs, a gap, and the two capture buttons.
@@ -591,6 +655,7 @@ struct NotchView: View {
             else if IslandColors.isSantoryu(d.string(forKey: "codeTheme") ?? "") { d.set("rynamic", forKey: "codeTheme") }
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.8), value: islandStyle)
+        .animation(Self.morph, value: look)
         .animation(.easeInOut(duration: 0.25), value: model.visible)
         .animation(.spring(response: 0.32, dampingFraction: 0.72), value: model.hoverIdle)
     }
@@ -638,6 +703,18 @@ struct NotchView: View {
             }
         }
         .animation(Self.morph, value: contextBeside)
+        .overlay(alignment: .topTrailing) {
+            if let second {
+                Button { model.openSecond(second) } label: { Satellite(kind: second, size: idleHeight - hoverGrowth) }
+                    .buttonStyle(.plain)
+                    .offset(x: idleHeight - hoverGrowth + 6)
+                    .id(second)
+                    .transition(.scale(scale: 0.3, anchor: .leading).combined(with: .opacity))
+            }
+        }
+        .animation(Self.morph, value: second)
+        .onChange(of: second == nil ? 0 : idleHeight - hoverGrowth) { _, size in model.satelliteSize = size }
+        .environment(\.islandLook, look)
         .padding(.top, floatGap)
         .onDrop(of: [.fileURL], isTargeted: Binding(get: { false }, set: { on in if on { model.showShelfForDrop() } })) { providers in
             guard IslandPage.shelf.isShown else { return false }
@@ -648,6 +725,12 @@ struct NotchView: View {
         .opacity(model.visible ? 1 : 0)
         .contentShape(Rectangle())
         .onTapGesture { model.tapIsland() }
+    }
+
+    /// Tiles: a second thing going on gets its own circle beside the pill.
+    private var second: ActivityCenter.Ongoing? {
+        guard look == .tiles, model.mode == .idle, !model.hasNotch, model.visible, !activity.burst else { return nil }
+        return activity.second
     }
 
     // MARK: - Idle
@@ -692,6 +775,9 @@ struct NotchView: View {
                 FlashClock(flash: f) { FlashWash(scene: $0, tint: f.tint(fg: fg, bg: bg), bg: bg) }.id(f.id)
             } else if activity.openCodeAttention {
                 RingWash(tint: IslandColors.themed(Color(hex: "#FF9F0A"), on: bg), bg: bg, beats: 6)
+            } else if look == .tiles {
+                // The icons and the second circle carry the color here.
+                EmptyView()
             } else if activity.recordingStart != nil {
                 LevelWash(value: 1, tint: IslandColors.themed(Color(hex: "#FF453A"), on: bg), strength: 0.7, rises: true)
             } else if activity.call != nil {
@@ -751,6 +837,14 @@ struct NotchView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
+        .background { appWash(n) }
+    }
+
+    /// Flow: a notification fills the island with its app's color.
+    @ViewBuilder private func appWash(_ n: NotifItem) -> some View {
+        if look == .flow {
+            LevelWash(value: 1, tint: PictureTint.wash(PictureTint.icon(n), fg: fg, bg: bg), strength: 0.6, rises: true).id(n.id)
+        }
     }
 
     // MARK: - Detail
@@ -817,11 +911,72 @@ struct NotchView: View {
         .padding(.horizontal, 18)
         .padding(.top, 12)
         .padding(.bottom, 14)
+        .background { appWash(n) }
     }
 
     // MARK: - Open island (tabs)
 
-    private var history: some View {
+    @ViewBuilder private var history: some View {
+        switch look {
+        case .classic: classicHistory
+        case .flow: flowHistory
+        case .tiles: tilesHistory
+        }
+    }
+
+    private var flowHistory: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 4) {
+                if !controlsOpen {
+                    FlowTabs(tabs: tabs, selected: model.tab, fg: fg, bg: bg, size: tabIconSize) { model.tab = $0 }
+                        .transition(.opacity)
+                    Spacer(minLength: 2)
+                }
+                if showHeaderControls {
+                    SystemControls(fg: fg, bg: bg, active: $controlsOpen, hovering: model.hoverIdle,
+                                   bleed: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                }
+                if !controlsOpen { BatteryBadge(fg: fg, bg: bg).padding(.leading, 2).padding(.trailing, 4).transition(.opacity) }
+            }
+            if !controlsOpen {
+                VStack(alignment: .leading, spacing: 10) {
+                    extras(timerOnHome: true)
+                    pageContent
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, controlsOpen ? 12 : 14)
+        .background { if !controlsOpen { FlowBackdrop(model: model, fg: fg, bg: bg).transition(.opacity) } }
+        .overlay(alignment: .bottomTrailing) { if model.tab == .code && !controlsOpen { resizeGrip } }
+        .animation(NotchView.morph, value: controlsOpen)
+        .animation(NotchView.morph, value: model.tab)
+    }
+
+    private var tilesHistory: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            extras(timerOnHome: true)
+            pageContent
+            TileDock(tabs: tabs, selected: model.tab, fg: fg, bg: bg, size: tabIconSize) { model.tab = $0 }
+        }
+        .padding(12)
+        .overlay(alignment: .bottomTrailing) { if model.tab == .code { resizeGrip } }
+        .animation(NotchView.morph, value: model.tab)
+        .onAppear { controlsOpen = false }
+    }
+
+    /// Above the page in the newer looks: a new notification, the agent's state, a running timer or recording.
+    @ViewBuilder private func extras(timerOnHome: Bool) -> some View {
+        if let p = model.peek { peekRow(p).transition(.move(edge: .top).combined(with: .opacity)) }
+        if model.tab == .code { OCSessionPill(fg: fg, bg: bg).transition(.opacity) }
+        if activity.recordingStart != nil || (activity.timerActive && !(timerOnHome && model.tab == .home)) {
+            ActivityCard(fg: fg).transition(.opacity)
+        }
+    }
+
+    private var classicHistory: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
             if let p = model.peek, !controlsOpen {
@@ -852,14 +1007,14 @@ struct NotchView: View {
                     tabIcon("chevron.left.forwardslash.chevron.right", selected: model.tab == .code, help: "Code (OpenCode)") { model.tab = .code }
                 }
                 if showMenuTab {
-                    tabIcon("square.grid.2x2", selected: model.tab == .menu, help: "Menu") { model.tab = .menu }
+                    tabIcon("square.grid.2x2", selected: model.tab == .menu, help: "Tools") { model.tab = .menu }
                 }
                 tabIcon("gearshape", selected: model.tab == .settings, help: "Settings") { model.tab = .settings }
                 Spacer()
                 if model.tab == .notifs && !model.history.isEmpty {
                     Button { withAnimation { model.clearHistory() } } label: {
-                        Text("Clear all").font(.system(size: 11, weight: .medium))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
+                        Text("Clear").font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
+                            .padding(.horizontal, 8).padding(.vertical, 5)
                             .background(Capsule().fill(fg.opacity(0.08)))
                     }
                     .buttonStyle(.plain).foregroundStyle(fg.opacity(0.7))
@@ -874,31 +1029,7 @@ struct NotchView: View {
                     }
                 }
             }
-            ZStack(alignment: .top) {
-            switch model.tab {
-            case .home:
-                HomeView(fg: fg).transition(NotchView.tabTransition)
-            case .shelf:
-                ShelfView(fg: fg).transition(NotchView.tabTransition)
-            case .calendar:
-                CalendarCard(fg: fg).padding(.vertical, 4).transition(NotchView.tabTransition)
-            case .mirror:
-                MirrorView(fg: fg).transition(NotchView.tabTransition)
-            case .notifs:
-                VStack(spacing: 8) {
-                    ForEach(historyStacks.prefix(5), id: \.key) { st in stackView(st) }
-                }
-                .transition(NotchView.tabTransition)
-            case .code:
-                CodeTabView(fg: fg, bg: bg, contextBeside: contextBeside).transition(NotchView.tabTransition)
-            case .menu:
-                IslandMenuView(fg: fg, collapse: { model.collapse() })
-                    .transition(NotchView.tabTransition)
-            case .settings:
-                IslandSettingsView(fg: fg, bg: bg, openFull: { model.openSettings() })
-                    .transition(NotchView.tabTransition)
-            }
-            }
+            pageContent
             }
         }
         .padding(.horizontal, 14)
@@ -909,6 +1040,56 @@ struct NotchView: View {
         }
         .animation(NotchView.morph, value: controlsOpen)
         .animation(NotchView.morph, value: model.tab)
+    }
+
+    private var pageContent: some View {
+        ZStack(alignment: .top) {
+            switch model.tab {
+            case .home:
+                HomeView(model: model, fg: fg, bg: bg).transition(NotchView.tabTransition)
+            case .shelf:
+                ShelfView(fg: fg).transition(NotchView.tabTransition)
+            case .calendar:
+                CalendarCard(fg: fg).padding(.vertical, 4).transition(NotchView.tabTransition)
+            case .mirror:
+                MirrorView(fg: fg).transition(NotchView.tabTransition)
+            case .notifs:
+                notifications.transition(NotchView.tabTransition)
+            case .code:
+                CodeTabView(fg: fg, bg: bg, contextBeside: contextBeside).transition(NotchView.tabTransition)
+            case .menu:
+                IslandMenuView(fg: fg, collapse: { model.collapse() })
+                    .transition(NotchView.tabTransition)
+            case .settings:
+                IslandSettingsView(fg: fg, bg: bg, openFull: { model.openSettings() })
+                    .transition(NotchView.tabTransition)
+            }
+        }
+    }
+
+    @ViewBuilder private var notifications: some View {
+        let stacks = Array(historyStacks.prefix(look == .classic ? 5 : 4))
+        if look == .classic {
+            VStack(spacing: 8) { ForEach(stacks, id: \.key) { st in stackView(st) } }
+        } else if stacks.isEmpty {
+            VStack(spacing: 5) {
+                Image(systemName: "bell").font(.system(size: 20)).foregroundStyle(fg.opacity(0.45))
+                Text("No notifications").font(.system(size: 13, weight: .semibold))
+                Text("New ones show here for a while.").font(.system(size: 12)).foregroundStyle(fg.opacity(0.7))
+            }
+            .frame(maxWidth: .infinity, minHeight: 110)
+        } else {
+            VStack(spacing: look == .tiles ? 8 : 4) {
+                ForEach(stacks, id: \.key) { st in stackView(st, lead: st.key == stacks.first?.key) }
+                HStack {
+                    let n = model.history.count
+                    Text(n == 1 ? "1 notification" : "\(n) notifications").foregroundStyle(fg.opacity(0.7))
+                    Spacer()
+                    Button("Clear all") { withAnimation { model.clearHistory() } }.buttonStyle(.plain).fontWeight(.semibold)
+                }
+                .font(.system(size: 11.5)).padding(.horizontal, look == .tiles ? 8 : 2).padding(.top, 2)
+            }
+        }
     }
 
     /// Notification that came in while the island was open (tap: open it, x: dismiss).
@@ -1057,10 +1238,10 @@ struct NotchView: View {
         return order.map { NotifStack(key: $0, items: map[$0]!) }
     }
 
-    @ViewBuilder private func stackView(_ st: NotifStack) -> some View {
+    @ViewBuilder private func stackView(_ st: NotifStack, lead: Bool = false) -> some View {
         let first = st.items[0]
         if st.items.count == 1 {
-            row(first)
+            row(first, lead: lead)
         } else if openStack == st.key {
             VStack(spacing: 5) {
                 HStack {
@@ -1079,7 +1260,8 @@ struct NotchView: View {
             }
             .transition(.opacity)
         } else {
-            HistoryRow(item: first, fg: fg, icon: AnyView(appIcon(first, size: 26)), stackCount: st.items.count,
+            HistoryRow(item: first, fg: fg, icon: AnyView(appIcon(first, size: iconSize(lead))), stackCount: st.items.count,
+                       lead: lead, onAction: { act(first) },
                        onOpen: { withAnimation(NotchView.morph) { openStack = st.key } },
                        onRemove: {
                            withAnimation(.easeOut(duration: 0.2)) { st.items.forEach { model.removeFromHistory($0.id) } }
@@ -1088,8 +1270,13 @@ struct NotchView: View {
         }
     }
 
-    private func row(_ n: NotifItem) -> some View {
-        HistoryRow(item: n, fg: fg, icon: AnyView(appIcon(n, size: 26)),
+    private func iconSize(_ lead: Bool) -> CGFloat { look == .classic ? 26 : lead ? 42 : 30 }
+
+    /// The newest one's button: reply when the app takes replies, otherwise open it.
+    private func act(_ n: NotifItem) { n.canReply ? model.reply(to: n) : model.open(n) }
+
+    private func row(_ n: NotifItem, lead: Bool = false) -> some View {
+        HistoryRow(item: n, fg: fg, icon: AnyView(appIcon(n, size: iconSize(lead))), lead: lead, onAction: { act(n) },
                    onOpen: { model.open(n) },
                    onRemove: { withAnimation(.easeOut(duration: 0.2)) { model.removeFromHistory(n.id) } })
             .transition(.move(edge: .leading).combined(with: .opacity))
@@ -1337,8 +1524,10 @@ final class NotchController {
     }
 
     /// The side card in screen coordinates (window coordinates are top-left based).
-    private var sideScreenRect: NSRect {
-        let r = model.sideRect
+    private var sideScreenRect: NSRect { screenRect(model.sideRect) }
+    private var satelliteScreenRect: NSRect { screenRect(model.satelliteRect) }
+
+    private func screenRect(_ r: CGRect) -> NSRect {
         guard r.width > 0 else { return .zero }
         let f = panel.frame
         return NSRect(x: f.minX + r.minX, y: f.maxY - r.maxY, width: r.width, height: r.height).insetBy(dx: -2, dy: -2)
@@ -1457,7 +1646,7 @@ final class NotchController {
         if modalOpen { return }
         watchMenuBar()
         let inside = model.resizing || (model.visible && (islandScreenRect.contains(NSEvent.mouseLocation)
-            || sideScreenRect.contains(NSEvent.mouseLocation)))
+            || sideScreenRect.contains(NSEvent.mouseLocation) || satelliteScreenRect.contains(NSEvent.mouseLocation)))
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
         if model.hovering != inside {
             model.hovering = inside
@@ -1680,72 +1869,6 @@ struct IdleInfo: View {
         .font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
         .foregroundStyle(fg.opacity(0.9))
         .lineLimit(1)
-    }
-}
-
-/// Home tab: the music player.
-struct HomeView: View {
-    let fg: Color
-    @ObservedObject private var np = NowPlaying.shared
-    /// What Home shows: "auto" (music while something plays, otherwise the Quran verse), "music" or "quran".
-    @AppStorage("homeCard") private var homeCard = "auto"
-    /// Picked with the dots; forgotten when the island closes.
-    @State private var chosen: Page?
-
-    enum Page { case music, quran }
-
-    private var page: Page {
-        if let chosen { return chosen }
-        switch homeCard {
-        case "music": return .music
-        case "quran": return .quran
-        default: return np.hasTrack ? .music : .quran
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Group {
-                switch page {
-                case .music: music.transition(NotchView.tabTransition)
-                case .quran: QuranCard(fg: fg).transition(NotchView.tabTransition)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
-                dot(.music, help: "Now Playing")
-                dot(.quran, help: "Quran")
-            }
-        }
-        .padding(.vertical, 4)
-        .foregroundStyle(fg)
-        .animation(NotchView.morph, value: page)
-    }
-
-    private func dot(_ p: Page, help: String) -> some View {
-        Capsule().fill(fg.opacity(page == p ? 0.7 : 0.2))
-            .frame(width: page == p ? 14 : 6, height: 6)
-            .padding(4).contentShape(Rectangle())
-            .onTapGesture { chosen = p }
-            .help(help)
-    }
-
-    @ViewBuilder private var music: some View {
-        if np.hasTrack {
-            NowPlayingCard(fg: fg)
-        } else {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 17, style: .continuous).fill(fg.opacity(0.08))
-                    .frame(width: 76, height: 76)
-                    .overlay(Image(systemName: "music.note").font(.system(size: 24)).foregroundStyle(fg.opacity(0.4)))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Nothing playing").font(.system(size: 13, weight: .semibold))
-                    Text(UserDefaults.standard.bool(forKey: "nowPlaying") ? "Play something in Music, Spotify, or a browser"
-                         : "Turn on Now Playing in Settings")
-                        .font(.system(size: 11)).foregroundStyle(fg.opacity(0.55))
-                }
-            }
-        }
     }
 }
 

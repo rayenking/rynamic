@@ -2,70 +2,153 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, look, alerts, media, quran, notifications, code, apps, about
+    var id: String { rawValue }
+
+    var title: String { self == .media ? "Music and calls" : rawValue.capitalized }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape"
+        case .look: return "paintpalette"
+        case .alerts: return "bolt"
+        case .media: return "music.note"
+        case .quran: return "book"
+        case .notifications: return "bell"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .apps: return "square.grid.2x2"
+        case .about: return "info.circle"
+        }
+    }
+
+    /// Pages whose settings change how the island looks show it on top.
+    var hasPreview: Bool { self == .look || self == .alerts || self == .media }
+}
+
 struct SettingsView: View {
     var onAccessGranted: () -> Void = {}
     var onTest: () -> Void = {}
+    @State var page = SettingsPage.look
+    @State var preview = PreviewState.open
+    static let size = NSSize(width: 780, height: 660)
 
     var body: some View {
-        TabView {
-            GeneralTab(onAccessGranted: onAccessGranted)
-                .tabItem { Label("General", systemImage: "gearshape") }
-            NotificationsTab()
-                .tabItem { Label("Notifications", systemImage: "bell.badge") }
-            AppsTab()
-                .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
-            IslandTab(onTest: onTest)
-                .tabItem { Label("Island", systemImage: "capsule") }
-            AboutTab()
-                .tabItem { Label("About", systemImage: "info.circle") }
+        HStack(spacing: 0) {
+            sidebar
+            VStack(spacing: 0) {
+                if page.hasPreview {
+                    IslandPreview(state: $preview)
+                } else {
+                    Text(page.title).font(.system(size: 20, weight: .bold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 28).padding(.top, 20)
+                }
+                content.scrollContentBackground(.hidden).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Color(nsColor: .windowBackgroundColor))
         }
-        .frame(width: 560, height: 560)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .onChange(of: page) { _, p in
+            switch p {
+            case .look: preview = .open
+            case .alerts: preview = .charging
+            case .media: preview = .music
+            default: break
+            }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(SettingsPage.allCases) { p in
+                let on = p == page
+                let fill = IslandColors.accent ?? .accentColor
+                Button { page = p } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: p.symbol).font(.system(size: 13, weight: .medium)).frame(width: 20)
+                        Text(p.title).font(.system(size: 13, weight: on ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(on ? (IslandColors.accent.map { IslandColors.foreground(for: $0) } ?? .white) : .primary)
+                    .padding(.horizontal, 8).frame(height: 32)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? fill : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 10).padding(.top, 50)
+        .frame(width: 190)
+        .background(Color.primary.opacity(0.05))
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch page {
+        case .notifications: NotificationsTab(onTest: onTest)
+        case .apps: AppsTab()
+        case .about: AboutTab()
+        default: IslandTab(page: page, preview: $preview, onAccessGranted: onAccessGranted).id(page)
+        }
+    }
+}
+
+private extension View {
+    /// The small print under a group of settings.
+    func footnote() -> some View {
+        font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 // MARK: - General
 
-private struct GeneralTab: View {
+/// Permission and login rows, inside the General page's form.
+private struct AccessSections: View {
     var onAccessGranted: () -> Void
     @State private var hasAccess = NotificationWatcher.hasAccess()
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
-    var body: some View {
-        Form {
-            Section("Permissions") {
-                HStack {
-                    StatusIcon(ok: hasAccess)
-                    Text(hasAccess ? "Full Disk Access granted" : "Full Disk Access is needed to read notifications")
-                    Spacer()
-                    if !hasAccess {
-                        Button("Open Settings") {
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
-                        }
-                        Button("Check again") {
-                            hasAccess = NotificationWatcher.hasAccess()
-                            if hasAccess { onAccessGranted() }
-                        }
+    @ViewBuilder var body: some View {
+        Section("Permissions") {
+            HStack {
+                StatusIcon(ok: hasAccess)
+                Text(hasAccess ? "Full Disk Access granted" : "Full Disk Access is needed to read notifications")
+                Spacer()
+                if !hasAccess {
+                    Button("Open Settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                    }
+                    Button("Check again") {
+                        hasAccess = NotificationWatcher.hasAccess()
+                        if hasAccess { onAccessGranted() }
                     }
                 }
             }
-            Section {
-                Toggle("Open at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, on in
-                        do {
-                            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            launchAtLogin = SMAppService.mainApp.status == .enabled
-                        }
-                    }
-            }
         }
-        .formStyle(.grouped)
+        Section {
+            Toggle("Open at login", isOn: $launchAtLogin)
+                .onChange(of: launchAtLogin) { _, on in
+                    do {
+                        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                    } catch {
+                        launchAtLogin = SMAppService.mainApp.status == .enabled
+                    }
+                }
+        }
     }
 }
 
 // MARK: - Notifications
 
 private struct NotificationsTab: View {
+    var onTest: () -> Void
+    @AppStorage("displaySeconds") private var displaySeconds = 5.0
+    @AppStorage("historyMinutes") private var historyMinutes = 1
     @AppStorage("readBanners") private var readBanners = false
     @AppStorage("hideNativeBanner") private var hideNativeBanner = false
     @AppStorage("hiddenBannerMinutes") private var hiddenBannerMinutes = 15
@@ -76,6 +159,21 @@ private struct NotificationsTab: View {
 
     var body: some View {
         Form {
+            Section("In the island") {
+                HStack {
+                    Text("Display time")
+                    Slider(value: $displaySeconds, in: 2...15, step: 1)
+                    Text("\(Int(displaySeconds)) s").monospacedDigit().frame(width: 50)
+                }
+                Picker("Clear history after", selection: $historyMinutes) {
+                    Text("1 minute").tag(1)
+                    Text("5 minutes").tag(5)
+                    Text("15 minutes").tag(15)
+                    Text("1 hour").tag(60)
+                    Text("Never").tag(0)
+                }
+                Button("Send test notification", action: onTest)
+            }
             Section {
                 Toggle("Read system banners (instant)", isOn: $readBanners)
                     .onChange(of: readBanners) { _, on in
@@ -116,7 +214,7 @@ private struct NotificationsTab: View {
                 Text("Speed")
             } footer: {
                 Text("Reads text straight from macOS banners as they appear, so the island does not wait for the database (about 5 s). Keep system banners on for apps you want read instantly.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .footnote()
             }
 
             Section {
@@ -129,7 +227,7 @@ private struct NotificationsTab: View {
                 Text("Apple Intelligence")
             } footer: {
                 Text("When on, macOS waits about 1.8 s to summarize a notification before showing it. If this toggle has no effect, turn off \"Summarize Notifications\" with the button above.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .footnote()
             }
 
             Section("Notification Center") {
@@ -246,10 +344,11 @@ private struct ConnectedApps: View {
 
 // MARK: - Island
 
+/// The pages made of plain settings.
 private struct IslandTab: View {
-    var onTest: () -> Void
-    @AppStorage("displaySeconds") private var displaySeconds = 5.0
-    @AppStorage("historyMinutes") private var historyMinutes = 1
+    let page: SettingsPage
+    @Binding var preview: PreviewState
+    var onAccessGranted: () -> Void
     @AppStorage("islandStyle") private var islandStyle = "notch"
     @AppStorage("screenshotMode") private var screenshotMode = "file"
     @AppStorage("idleShowBattery") private var idleShowBattery = false
@@ -309,239 +408,277 @@ private struct IslandTab: View {
 
     var body: some View {
         Form {
-            Section("Color") {
-                Picker("Island color", selection: Binding(
-                    get: { IslandColors.isSantoryu(colorMode) ? "custom" : colorMode },
-                    set: { colorMode = $0 })) {
-                    Text("Reverse of system").tag("reverse")
-                    Text("Match system").tag("system")
-                    Text("Custom").tag("custom")
-                }
-                if colorMode == "custom" || IslandColors.isSantoryu(colorMode) {
-                    Picker("Theme", selection: $colorMode) {
-                        Text("Custom color").tag("custom")
-                        Text("Santoryu Dark").tag("santoryu")
-                        Text("Santoryu Light").tag("santoryu-light")
-                    }
-                }
-                if IslandColors.isSantoryu(colorMode) {
-                    AgentAvatarRow()
-                }
-                if colorMode == "custom" {
-                    HStack {
-                        ColorPicker("Custom color", selection: Binding(
-                            get: { Color(hex: customColor) },
-                            set: { customColor = $0.hex }
-                        ), supportsOpacity: false)
-                        Button("Save") {
-                            var list = IslandColors.saved(savedColors)
-                            if !list.contains(customColor) { list.append(customColor) }
-                            savedColors = list.joined(separator: ",")
-                        }
-                    }
-                    let list = IslandColors.saved(savedColors)
-                    if !list.isEmpty {
-                        HStack(spacing: 8) {
-                            Text("Saved")
-                            Spacer()
-                            ForEach(list, id: \.self) { hex in
-                                Circle()
-                                    .fill(Color(hex: hex))
-                                    .frame(width: 20, height: 20)
-                                    .overlay(Circle().stroke(Color.primary.opacity(hex == customColor ? 0.9 : 0.15),
-                                                             lineWidth: hex == customColor ? 2 : 1))
-                                    .help("\(hex) — click to use, right-click to remove")
-                                    .onTapGesture { customColor = hex }
-                                    .contextMenu {
-                                        Button("Remove \(hex)") {
-                                            savedColors = list.filter { $0 != hex }.joined(separator: ",")
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-            Section("Home") {
-                Picker("Home shows", selection: $homeCard) {
-                    Text("Automatic").tag("auto")
-                    Text("Now Playing").tag("music")
-                    Text("Quran").tag("quran")
-                }
-                Toggle("Now Playing", isOn: $nowPlaying)
-                Toggle("Show music in the idle island", isOn: $nowPlayingPill)
-                    .disabled(!nowPlaying).padding(.leading, 16)
-            }
-            Section {
-                Picker("New verse", selection: $quranMode) {
-                    Text("Every day").tag("daily")
-                    Text("Random each day").tag("random")
-                    Text("In order").tag("order")
-                }
-                .onChange(of: quranMode) { _, _ in QuranStore.shared.modeChanged() }
-                Picker("Reciter", selection: $quranReciter) {
-                    ForEach(QuranStore.reciters, id: \.id) { r in
-                        Text(r.qc == nil ? "\(r.name) (no highlight)" : r.name).tag(r.id)
-                    }
-                }
-                .onChange(of: quranReciter) { _, _ in QuranStore.shared.recitationChanged() }
-                Picker("Highlight while reciting", selection: $quranHighlight) {
-                    Text("Off").tag("off")
-                    Text("Word by word").tag("word")
-                    Text("Letter by letter").tag("letter")
-                }
-                .onChange(of: quranHighlight) { _, _ in QuranStore.shared.recitationChanged() }
-                Picker("Arabic font", selection: Binding(get: { quranFont }, set: { QuranFonts.shared.select($0) })) {
-                    ForEach(QuranFonts.choices.filter { $0.id != "lpmq" || QuranFonts.installedLPMQ != nil }, id: \.id) { c in
-                        Text(c.name).tag(c.id)
-                    }
-                }
-                Toggle("Show transliteration", isOn: $quranLatin)
-            } header: {
-                Text("Quran")
-            } footer: {
-                Text("Automatic shows music while something plays, otherwise the Quran verse; switch with the dots under the card. Text and Indonesian translation come from equran.id, recitations and word timings from Quran.com (equran.id for the reciters without highlight); Arabic fonts other than System are SIL OFL fonts downloaded from Google Fonts when picked; each surah is downloaded once and kept for offline use.")
-            }
-            Section {
-                Toggle("Home", isOn: $tabHome)
-                Toggle("Notifications", isOn: $tabNotifs)
-                Toggle("Shelf (files)", isOn: $tabShelf)
-                Toggle("Calendar", isOn: $homeCalendar)
-                Toggle("Camera mirror", isOn: $homeMirror)
-                Toggle("Menu", isOn: $tabMenu)
-                Toggle("Volume & brightness icons", isOn: $headerControls)
-            } header: {
-                Text("Island icons")
-            } footer: {
-                Text("Settings is always shown. Hiding Shelf also turns off dropping files on the island.")
-            }
-            Section("Behavior") {
-                Toggle("Open on hover", isOn: $hoverExpand)
-                Toggle("Haptic feedback", isOn: $hapticFeedback)
-            }
-            Section("Live activities") {
-                Toggle("Charging", isOn: $laCharging)
-                Toggle("Charger unplugged", isOn: $laUnplug)
-                Toggle("Fully charged", isOn: $laFullCharge)
-                Picker("Charging color", selection: $chargeColor) {
-                    ForEach(ChargeColor.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                }
-                .disabled(!laCharging && !laFullCharge)
-                Toggle("Low battery (20%, 10%, 5%)", isOn: $laLowBattery)
-                Toggle("Low Power Mode on / off", isOn: $laLowPower)
-                Toggle("Audio device connected / disconnected", isOn: $laDevice)
-                Toggle("Mute / unmute", isOn: $laMute)
-                Toggle("Caps Lock", isOn: $laCapsLock)
-                Toggle("Calls (FaceTime, WhatsApp, Zoom, Meet… using the microphone)", isOn: $laCall)
-                Toggle("Game opened (Game Mode)", isOn: $laGame)
-                Toggle("Screen unlocked", isOn: $laUnlock)
-                Toggle("Volume & brightness HUD", isOn: $hudEnabled)
-                Toggle("Replace the macOS HUD (needs Accessibility)", isOn: $hudReplaceSystem)
-                    .disabled(!hudEnabled).padding(.leading, 16)
-                Toggle("Two-finger swipe over the idle island sets the volume (up / right = louder)", isOn: $swipeVolume)
-                Toggle("Reverse swipe direction", isOn: $swipeVolumeReverse)
-                    .disabled(!swipeVolume).padding(.leading, 16)
-            }
-            Section {
-                Picker("Agent", selection: $codeAgent) {
-                    Text("OpenCode").tag("opencode")
-                    Text("Claude Code").tag("claude")
-                }
-                if codeAgent == "claude" {
-                    ClaudeCodeSetupRow()
-                } else {
-                    OpenCodeSetupCard(fg: .primary)
-                }
-                Toggle("Show the Code tab", isOn: $tabCode)
-                    .disabled(codeAgent == "claude" ? ClaudeCodeBackend.binaryPath == nil : !ocSetup.installed)
-                Group {
-                    if codeAgent == "claude" {
-                        Picker("Permissions", selection: Binding(
-                            get: { claudePermissionMode },
-                            set: { OpenCodeClient.shared.claude.setPermissionMode($0); claudePermissionMode = $0 })) {
-                            ForEach(ClaudeCodeBackend.permissionModes, id: \.id) { m in Text(m.title).tag(m.id) }
-                        }
-                        if claudePermissionMode == "bypassPermissions" {
-                            Label("Claude Code can edit files and run commands without asking. Use it only in folders you trust.",
-                                  systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption).foregroundStyle(.orange)
-                        }
-                    }
-                    Toggle("Show OpenCode activity in the idle island", isOn: $laOpenCode)
-                    Toggle("Play a sound when OpenCode finishes or needs you", isOn: $ocSound)
-                    if ocSound {
-                        ForEach(OCSound.cues, id: \.id) { c in OCSoundPicker(cue: c.id, title: "\(c.title) sound") }
-                    }
-                    Picker("Code theme", selection: $codeTheme) {
-                        ForEach(CodeTheme.all) { t in Text(t.name).tag(t.id) }
-                    }
-                }
-                .disabled(!tabCode)
-            } header: {
-                Text("Code")
-            } footer: {
-                Text(codeAgent == "claude"
-                     ? "Optional. The Code tab runs Claude Code on this Mac with your own login, settings, skills and CLAUDE.md. Permission asks show in the island. Sessions are Claude Code's own; removing one here only hides it."
-                     : "Optional. The Code tab chats with the OpenCode coding agent running on this Mac. While it's off, Rynamic never starts or talks to OpenCode.")
-            }
-            Section("Menu") {
-                Picker("Screenshot", selection: $screenshotMode) {
-                    Text("Save to file").tag("file")
-                    Text("Copy to clipboard").tag("clipboard")
-                    Text("Save and copy").tag("both")
-                }
-            }
-            Section("When idle, show") {
-                Toggle("Battery", isOn: $idleShowBattery)
-                Toggle("Battery percentage", isOn: $idleShowBatteryPercent)
-                    .disabled(!idleShowBattery).padding(.leading, 16)
-                Toggle("Clock", isOn: $idleShowClock)
-                Toggle("Date", isOn: $idleShowDate)
-                Toggle("Notification count", isOn: $idleShowCount)
-            }
-            Section("Appearance") {
-                Picker("Style", selection: $islandStyle) {
-                    Text("Notch (attached to the top)").tag("notch")
-                    Text("Dynamic Island (floating)").tag("island")
-                }
-                Toggle("Show the island when idle", isOn: $showIdleIsland)
-                Toggle("Hide the island in fullscreen apps", isOn: $hideInFullscreen)
-                Toggle("Still show notifications in fullscreen", isOn: $notifInFullscreen)
-                    .disabled(!hideInFullscreen)
-                    .padding(.leading, 16)
-                HStack {
-                    Text("Idle width")
-                    Slider(value: $idleWidth, in: 80...260, step: 2)
-                    Text("\(Int(idleWidth)) pt").monospacedDigit().frame(width: 50)
-                }
-                HStack {
-                    Text("Idle height")
-                    Slider(value: $idleHeight, in: 14...40, step: 1)
-                    Text("\(Int(idleHeight)) pt").monospacedDigit().frame(width: 50)
-                    Button("Reset") { idleHeight = Double(NSStatusBar.system.thickness); idleWidth = 130 }
-                        .help("Reset to 130 pt wide and menu bar height")
-                }
-                HStack {
-                    Text("Logo size")
-                    Slider(value: $logoSize, in: 0...18, step: 1)
-                    Text(logoSize == 0 ? "off" : "\(Int(logoSize)) pt").monospacedDigit().frame(width: 50)
-                }
-                HStack {
-                    Text("Display time")
-                    Slider(value: $displaySeconds, in: 2...15, step: 1)
-                    Text("\(Int(displaySeconds)) s").monospacedDigit().frame(width: 50)
-                }
-                Picker("Clear history after", selection: $historyMinutes) {
-                    Text("1 minute").tag(1)
-                    Text("5 minutes").tag(5)
-                    Text("15 minutes").tag(15)
-                    Text("1 hour").tag(60)
-                    Text("Never").tag(0)
-                }
-                Button("Send test notification", action: onTest)
+            switch page {
+            case .general: general
+            case .look: look
+            case .alerts: alerts
+            case .media: media
+            case .quran: quran
+            case .code: code
+            default: EmptyView()
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder private var general: some View {
+        AccessSections(onAccessGranted: onAccessGranted)
+        Section("Behavior") {
+            Toggle("Open on hover", isOn: $hoverExpand)
+            Toggle("Haptic feedback", isOn: $hapticFeedback)
+        }
+        Section("Visibility") {
+            Toggle("Show the island when idle", isOn: $showIdleIsland)
+            Toggle("Hide the island in fullscreen apps", isOn: $hideInFullscreen)
+            Toggle("Still show notifications in fullscreen", isOn: $notifInFullscreen)
+                .disabled(!hideInFullscreen)
+                .padding(.leading, 16)
+        }
+        Section("Tools") {
+            Picker("Screenshot", selection: $screenshotMode) {
+                Text("Save to file").tag("file")
+                Text("Copy to clipboard").tag("clipboard")
+                Text("Save and copy").tag("both")
+            }
+        }
+    }
+
+    @ViewBuilder private var look: some View {
+        Section("Layout") {
+            LookPicker(preview: $preview)
+        }
+        Section("Color") {
+            Picker("Island color", selection: Binding(
+                get: { IslandColors.isSantoryu(colorMode) ? "custom" : colorMode },
+                set: { colorMode = $0 })) {
+                Text("Reverse of system").tag("reverse")
+                Text("Match system").tag("system")
+                Text("Custom").tag("custom")
+            }
+            if colorMode == "custom" || IslandColors.isSantoryu(colorMode) {
+                Picker("Theme", selection: $colorMode) {
+                    Text("Custom color").tag("custom")
+                    Text("Santoryu Dark").tag("santoryu")
+                    Text("Santoryu Light").tag("santoryu-light")
+                }
+            }
+            if IslandColors.isSantoryu(colorMode) {
+                AgentAvatarRow()
+            }
+            if colorMode == "custom" {
+                HStack {
+                    ColorPicker("Custom color", selection: Binding(
+                        get: { Color(hex: customColor) },
+                        set: { customColor = $0.hex }
+                    ), supportsOpacity: false)
+                    Button("Save") {
+                        var list = IslandColors.saved(savedColors)
+                        if !list.contains(customColor) { list.append(customColor) }
+                        savedColors = list.joined(separator: ",")
+                    }
+                }
+                let list = IslandColors.saved(savedColors)
+                if !list.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("Saved")
+                        Spacer()
+                        ForEach(list, id: \.self) { hex in
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 20, height: 20)
+                                .overlay(Circle().stroke(Color.primary.opacity(hex == customColor ? 0.9 : 0.15),
+                                                         lineWidth: hex == customColor ? 2 : 1))
+                                .help("\(hex) — click to use, right-click to remove")
+                                .onTapGesture { customColor = hex }
+                                .contextMenu {
+                                    Button("Remove \(hex)") {
+                                        savedColors = list.filter { $0 != hex }.joined(separator: ",")
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+        Section("Shape and size") {
+            Picker("Shape", selection: $islandStyle) {
+                Text("Notch (attached to the top)").tag("notch")
+                Text("Dynamic Island (floating)").tag("island")
+            }
+            HStack {
+                Text("Idle width")
+                Slider(value: $idleWidth, in: 80...260, step: 2)
+                Text("\(Int(idleWidth)) pt").monospacedDigit().frame(width: 50)
+            }
+            HStack {
+                Text("Idle height")
+                Slider(value: $idleHeight, in: 14...40, step: 1)
+                Text("\(Int(idleHeight)) pt").monospacedDigit().frame(width: 50)
+                Button("Reset") { idleHeight = Double(NSStatusBar.system.thickness); idleWidth = 130 }
+                    .help("Reset to 130 pt wide and menu bar height")
+            }
+            HStack {
+                Text("Logo size")
+                Slider(value: $logoSize, in: 0...18, step: 1)
+                Text(logoSize == 0 ? "off" : "\(Int(logoSize)) pt").monospacedDigit().frame(width: 50)
+            }
+        }
+        Section("When idle, show") {
+            Toggle("Battery", isOn: $idleShowBattery)
+            Toggle("Battery percentage", isOn: $idleShowBatteryPercent)
+                .disabled(!idleShowBattery).padding(.leading, 16)
+            Toggle("Clock", isOn: $idleShowClock)
+            Toggle("Date", isOn: $idleShowDate)
+            Toggle("Notification count", isOn: $idleShowCount)
+        }
+        Section {
+            Toggle("Home", isOn: $tabHome)
+            Toggle("Notifications", isOn: $tabNotifs)
+            Toggle("Shelf (files)", isOn: $tabShelf)
+            Toggle("Calendar", isOn: $homeCalendar)
+            Toggle("Camera mirror", isOn: $homeMirror)
+            Toggle("Tools", isOn: $tabMenu)
+            Toggle("Volume & brightness icons", isOn: $headerControls)
+        } header: {
+            Text("Tabs and icons")
+        } footer: {
+            Text("Settings is always shown. Hiding Shelf also turns off dropping files on the island.")
+                .footnote()
+        }
+    }
+
+    @ViewBuilder private var alerts: some View {
+        Section("Power") {
+            Toggle("Charging", isOn: $laCharging)
+            Toggle("Charger unplugged", isOn: $laUnplug)
+            Toggle("Fully charged", isOn: $laFullCharge)
+            Picker("Charging color", selection: $chargeColor) {
+                ForEach(ChargeColor.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+            .disabled(!laCharging && !laFullCharge)
+            Toggle("Low battery (20%, 10%, 5%)", isOn: $laLowBattery)
+            Toggle("Low Power Mode on / off", isOn: $laLowPower)
+        }
+        Section("Devices") {
+            Toggle("Audio device connected / disconnected", isOn: $laDevice)
+            Toggle("Mute / unmute", isOn: $laMute)
+            Toggle("Caps Lock", isOn: $laCapsLock)
+        }
+        Section("Mac") {
+            Toggle("Game opened (Game Mode)", isOn: $laGame)
+            Toggle("Screen unlocked", isOn: $laUnlock)
+        }
+        Section("Volume and brightness") {
+            Toggle("Volume & brightness HUD", isOn: $hudEnabled)
+            Toggle("Replace the macOS HUD (needs Accessibility)", isOn: $hudReplaceSystem)
+                .disabled(!hudEnabled).padding(.leading, 16)
+            Toggle("Two-finger swipe over the idle island sets the volume (up / right = louder)", isOn: $swipeVolume)
+            Toggle("Reverse swipe direction", isOn: $swipeVolumeReverse)
+                .disabled(!swipeVolume).padding(.leading, 16)
+        }
+    }
+
+    @ViewBuilder private var media: some View {
+        Section {
+            Picker("Home shows", selection: $homeCard) {
+                Text("Automatic").tag("auto")
+                Text("Now Playing").tag("music")
+                Text("Quran").tag("quran")
+            }
+        } header: {
+            Text("Home")
+        } footer: {
+            Text("Automatic shows music while something plays, otherwise a Quran verse. Tiles shows both; the other layouts switch with the dots under it.")
+                .footnote()
+        }
+        Section("Music") {
+            Toggle("Now Playing", isOn: $nowPlaying)
+            Toggle("Show music in the idle island", isOn: $nowPlayingPill)
+                .disabled(!nowPlaying).padding(.leading, 16)
+        }
+        Section("Calls") {
+            Toggle("Calls (FaceTime, WhatsApp, Zoom, Meet… using the microphone)", isOn: $laCall)
+        }
+    }
+
+    @ViewBuilder private var quran: some View {
+        Section {
+            Picker("New verse", selection: $quranMode) {
+                Text("Every day").tag("daily")
+                Text("Random each day").tag("random")
+                Text("In order").tag("order")
+            }
+            .onChange(of: quranMode) { _, _ in QuranStore.shared.modeChanged() }
+            Picker("Reciter", selection: $quranReciter) {
+                ForEach(QuranStore.reciters, id: \.id) { r in
+                    Text(r.qc == nil ? "\(r.name) (no highlight)" : r.name).tag(r.id)
+                }
+            }
+            .onChange(of: quranReciter) { _, _ in QuranStore.shared.recitationChanged() }
+            Picker("Highlight while reciting", selection: $quranHighlight) {
+                Text("Off").tag("off")
+                Text("Word by word").tag("word")
+                Text("Letter by letter").tag("letter")
+            }
+            .onChange(of: quranHighlight) { _, _ in QuranStore.shared.recitationChanged() }
+            Picker("Arabic font", selection: Binding(get: { quranFont }, set: { QuranFonts.shared.select($0) })) {
+                ForEach(QuranFonts.choices.filter { $0.id != "lpmq" || QuranFonts.installedLPMQ != nil }, id: \.id) { c in
+                    Text(c.name).tag(c.id)
+                }
+            }
+            Toggle("Show transliteration", isOn: $quranLatin)
+        } header: {
+            Text("Verse and recitation")
+        } footer: {
+            Text("Text and Indonesian translation come from equran.id, recitations and word timings from Quran.com (equran.id for the reciters without highlight); Arabic fonts other than System are SIL OFL fonts downloaded from Google Fonts when picked; each surah is downloaded once and kept for offline use.")
+                .footnote()
+        }
+    }
+
+    @ViewBuilder private var code: some View {
+        Section {
+            Picker("Agent", selection: $codeAgent) {
+                Text("OpenCode").tag("opencode")
+                Text("Claude Code").tag("claude")
+            }
+            if codeAgent == "claude" {
+                ClaudeCodeSetupRow()
+            } else {
+                OpenCodeSetupCard(fg: .primary)
+            }
+            Toggle("Show the Code tab", isOn: $tabCode)
+                .disabled(codeAgent == "claude" ? ClaudeCodeBackend.binaryPath == nil : !ocSetup.installed)
+            Group {
+                if codeAgent == "claude" {
+                    Picker("Permissions", selection: Binding(
+                        get: { claudePermissionMode },
+                        set: { OpenCodeClient.shared.claude.setPermissionMode($0); claudePermissionMode = $0 })) {
+                        ForEach(ClaudeCodeBackend.permissionModes, id: \.id) { m in Text(m.title).tag(m.id) }
+                    }
+                    if claudePermissionMode == "bypassPermissions" {
+                        Label("Claude Code can edit files and run commands without asking. Use it only in folders you trust.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                Toggle("Show OpenCode activity in the idle island", isOn: $laOpenCode)
+                Toggle("Play a sound when OpenCode finishes or needs you", isOn: $ocSound)
+                if ocSound {
+                    ForEach(OCSound.cues, id: \.id) { c in OCSoundPicker(cue: c.id, title: "\(c.title) sound") }
+                }
+                Picker("Code theme", selection: $codeTheme) {
+                    ForEach(CodeTheme.all) { t in Text(t.name).tag(t.id) }
+                }
+            }
+            .disabled(!tabCode)
+        } header: {
+            Text("Coding agent")
+        } footer: {
+            Text(codeAgent == "claude"
+                 ? "Optional. The Code tab runs Claude Code on this Mac with your own login, settings, skills and CLAUDE.md. Permission asks show in the island. Sessions are Claude Code's own; removing one here only hides it."
+                 : "Optional. The Code tab chats with the OpenCode coding agent running on this Mac. While it's off, Rynamic never starts or talks to OpenCode.")
+                .footnote()
+        }
     }
 }
 
@@ -576,7 +713,7 @@ private struct SetupGuide: View {
             }
             .font(.callout)
             .padding(.vertical, 4)
-            Text("**Clean**: macOS banners never appear, only Rynamic (about 5 s delay while it waits for the database). **Instant**: turn on \"Read system banners\" in the Notifications tab; Rynamic reads banners as they appear and can hide them. **Notification Center must be checked**, Rynamic reads from it. Don't set Show previews to **Never**, or message text can't be read. Click **Configure** to open the app's page in System Settings.")
+            Text("**Clean**: macOS banners never appear, only Rynamic (about 5 s delay while it waits for the database). **Instant**: turn on \"Read system banners\" in Notifications; Rynamic reads banners as they appear and can hide them. **Notification Center must be checked**, Rynamic reads from it. Don't set Show previews to **Never**, or message text can't be read. Click **Configure** to open the app's page in System Settings.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -645,7 +782,7 @@ private struct AboutTab: View {
             .controlSize(.regular)
             Divider().frame(maxWidth: 420).padding(.top, 4)
             VStack(spacing: 6) {
-                Text("ACKNOWLEDGEMENTS").font(.system(size: 10, weight: .semibold)).tracking(0.6).foregroundStyle(.tertiary)
+                Text("Built with").font(.system(size: 12, weight: .semibold))
                 credit("OpenCode", "a coding agent for the Code tab", "https://opencode.ai")
                 credit("Claude Code", "a coding agent for the Code tab, by Anthropic", "https://claude.com/product/claude-code")
                 credit("mediaremote-adapter", "by Jonas van den Berg and contributors, BSD-3-Clause",

@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "idleWidth": 130.0,
             "idleHeight": Double(NSStatusBar.system.thickness),
             "logoSize": 10.0,
+            IslandLook.key: IslandLook.standard.rawValue,
         ])
         notch = NotchController()
         notch.model.onOpenSettings = { [weak self] in self?.openSettings() }
@@ -167,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mode = d.string(forKey: IslandColors.modeKey) ?? "reverse"
         let custom = d.string(forKey: IslandColors.customKey) ?? IslandColors.defaultCustom
         let colorMenu = NSMenu()
-        for (title, value) in [("Kebalikan sistem", "reverse"), ("Ikut sistem", "system"), ("Kustom", "custom")] {
+        for (title, value) in [("Reverse of system", "reverse"), ("Match system", "system"), ("Custom", "custom")] {
             let item = colorMenu.addItem(withTitle: title, action: #selector(setColorMode(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = value
@@ -215,10 +216,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onAccessGranted: { [weak self] in self?.watcher.start() },
                 onTest: { [weak self] in self?.sendTest() }
             )
-            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable],
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsView.size), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "Rynamic Settings"
-            w.contentView = NSHostingView(rootView: view)
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.isMovableByWindowBackground = true
+            let host = NSHostingView(rootView: view)
+            host.sizingOptions = []
+            w.contentView = host
             w.isReleasedWhenClosed = false
             w.center()
             settingsWindow = w
