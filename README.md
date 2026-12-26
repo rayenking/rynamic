@@ -55,16 +55,16 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/alerts.gif" width="420"><br><sub>Short alerts</sub></td>
-    <td align="center"><img src="docs/images/charging-colors.png" width="420"><br><sub>Charging colors</sub></td>
+    <td align="center" width="50%"><img src="docs/images/alerts.gif" width="420"><br><sub>Short alerts</sub></td>
+    <td align="center" width="50%"><img src="docs/images/charging-colors.png" width="420"><br><sub>Charging colors</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/images/activity-pills.png" width="420"><br><sub>Music, recitation, calls, timer and recording</sub></td>
-    <td align="center"><img src="docs/images/agent-pills.png" width="420"><br><sub>What the coding agent is doing</sub></td>
+    <td align="center" width="50%"><img src="docs/images/activity-pills.png" width="420"><br><sub>Music, recitation, calls, timer, recording</sub></td>
+    <td align="center" width="50%"><img src="docs/images/agent-pills.png" width="420"><br><sub>What the coding agent is doing</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/images/level-pills.png" width="420"><br><sub>Volume, brightness, and the battery behind the idle island</sub></td>
-    <td align="center"><img src="docs/images/island-slider.png" width="420"><br><sub>The whole island as a slider</sub></td>
+    <td align="center" width="50%"><img src="docs/images/level-pills.png" width="420"><br><sub>Volume, brightness and the idle battery</sub></td>
+    <td align="center" width="50%"><img src="docs/images/island-slider.png" width="420"><br><sub>The whole island as a slider</sub></td>
   </tr>
 </table>
 
