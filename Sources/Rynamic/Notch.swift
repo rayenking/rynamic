@@ -1321,13 +1321,21 @@ final class NotchController {
         guard model.isFullscreen else { stopMenuBarTimer(); checkMenuBar(); return }
         guard model.menuBarRevealed || NSEvent.mouseLocation.y >= screen.frame.maxY - 3 else { return }
         menuBarDeadline = Date().addingTimeInterval(1)
-        guard menuBarTimer == nil else { return }
-        let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
+        runMenuBarTimer(every: 1 / 60)
+    }
+
+    /// Every frame while the bar can move; a few times a second while it just stays down (it can
+    /// leave without the cursor moving, e.g. a menu closed with Esc); not at all while hidden.
+    private func runMenuBarTimer(every interval: TimeInterval) {
+        if let t = menuBarTimer, t.timeInterval == interval { return }
+        stopMenuBarTimer()
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.checkMenuBar()
-            // Still sliding: keep going. At rest: stop a moment after the last cursor move.
             let sliding = self.model.menuBarRevealed && self.model.menuBarOffset != 0
-            if !sliding && Date() > self.menuBarDeadline { self.stopMenuBarTimer() }
+            if sliding || Date() <= self.menuBarDeadline { self.runMenuBarTimer(every: 1 / 60) }
+            else if self.model.menuBarRevealed { self.runMenuBarTimer(every: 0.2) }
+            else { self.stopMenuBarTimer() }
         }
         RunLoop.main.add(t, forMode: .common)
         menuBarTimer = t
