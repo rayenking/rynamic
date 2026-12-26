@@ -1494,7 +1494,8 @@ struct BatteryBadge: View {
     }
 }
 
-/// Battery icon like the macOS menu bar: thin outline, fill by percentage, bolt while charging.
+/// Battery icon like the system's: on macOS 27 a rounder body with the fill flush to the outline
+/// and a bolt cut out of it while charging; before that a thin outline with a gap around the fill.
 struct BatteryGlyph: View {
     let percent: Int
     let charging: Bool
@@ -1509,8 +1510,46 @@ struct BatteryGlyph: View {
     }
 
     var body: some View {
+        if #available(macOS 27, *) { solid } else { outlined }
+    }
+
+    /// Proportions measured from the macOS 27 battery symbols.
+    private var solid: some View {
+        let w: CGFloat = 21 * scale, h: CGFloat = 10.5 * scale, line: CGFloat = 1.25 * scale
+        let level = CGFloat(min(100, max(0, percent))) / 100
+        let shape = RoundedRectangle(cornerRadius: 4 * scale, style: .continuous)
+        let bolt = Image(systemName: "bolt.fill").font(.system(size: 9.5 * scale, weight: .bold))
+        let gap: CGFloat = 1 * scale
+        return HStack(spacing: 1 * scale) {
+            ZStack {
+                ZStack(alignment: .leading) {
+                    shape.strokeBorder(fill, lineWidth: line)
+                    Rectangle().fill(fill)
+                        .frame(width: level >= 1 ? w : line + (w - line * 2) * level)
+                }
+                .frame(width: w, height: h)   // the bolt is taller and must not stretch the body
+                .clipShape(shape)
+                if charging {
+                    // Cut the bolt's outline out of the body, so it reads on any island color.
+                    ForEach(0..<8, id: \.self) { i in
+                        let angle = Double(i) * .pi / 4
+                        bolt.offset(x: cos(angle) * gap, y: sin(angle) * gap)
+                    }
+                    .blendMode(.destinationOut)
+                    bolt.foregroundStyle(fg)
+                }
+            }
+            .frame(width: w, height: h)
+            .compositingGroup()
+            UnevenRoundedRectangle(bottomTrailingRadius: 2 * scale, topTrailingRadius: 2 * scale)
+                .fill(fill)
+                .frame(width: 1.5 * scale, height: 4 * scale)
+        }
+    }
+
+    private var outlined: some View {
         let w: CGFloat = 21 * scale, h: CGFloat = 10.5 * scale, inset: CGFloat = 2 * scale
-        HStack(spacing: 1 * scale) {
+        return HStack(spacing: 1 * scale) {
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 3 * scale, style: .continuous)
                     .strokeBorder(fg.opacity(0.4), lineWidth: 1)
