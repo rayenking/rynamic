@@ -47,6 +47,8 @@ final class NotchModel: ObservableObject {
     @Published var isFullscreen = false
     /// In fullscreen: the menu bar slid down (cursor at the top) -> show the island with it.
     @Published var menuBarRevealed = false
+    /// How far the menu bar is from its place while it slides (0 = fully down, negative = above).
+    @Published var menuBarOffset: CGFloat = 0
     /// The Code tab is being resized (keep taking mouse events even if the cursor slips out).
     var resizing = false
 
@@ -157,6 +159,15 @@ final class NotchModel: ObservableObject {
         let a = ActivityCenter.shared
         if fsHide && d.bool(forKey: "notifInFullscreen") && (a.incomingCall != nil || a.call != nil) { return true }
         return (hasNotch || d.bool(forKey: "showIdleIsland") || ActivityCenter.shared.hasActivity) && !fsHide
+    }
+
+    /// In fullscreen the idle island belongs to the menu bar: it slides in and out with it.
+    /// An open island, or a call that shows without the menu bar, stays in place.
+    var slideOffset: CGFloat {
+        guard isFullscreen, !expanded, d.bool(forKey: "hideInFullscreen") else { return 0 }
+        let a = ActivityCenter.shared
+        if d.bool(forKey: "notifInFullscreen") && (a.incomingCall != nil || a.call != nil) { return 0 }
+        return menuBarOffset
     }
 
     var canReply: Bool { current?.canReply ?? false }
@@ -632,6 +643,7 @@ struct NotchView: View {
             ShelfStore.load(providers) { ShelfStore.shared.add($0) }
             return true
         }
+        .offset(y: model.slideOffset)
         .opacity(model.visible ? 1 : 0)
         .contentShape(Rectangle())
         .onTapGesture { model.tapIsland() }
@@ -1298,43 +1310,73 @@ final class NotchController {
 
     private var hoverWork: DispatchWorkItem?
 
-    private var lastMenuBarCheck = Date.distantPast
-    private var menuBarWork: DispatchWorkItem?
+    private var menuBarTimer: Timer?
+    private var menuBarDeadline = Date.distantPast
+    /// Where the island waits while the menu bar is hidden.
+    private static let menuBarHiddenOffset: CGFloat = -60
 
-    /// Fullscreen hides the menu bar until the cursor reaches the top. Its status items are only
-    /// on screen while it is down, so check for them (throttled; only while something is fullscreen).
+    /// Fullscreen hides the menu bar until the cursor reaches the top. Follow it frame by frame
+    /// while it can move: from the cursor touching the top edge, and while the bar is down.
     private func watchMenuBar() {
-        guard model.isFullscreen else {
-            if model.menuBarRevealed { model.menuBarRevealed = false }
-            return
+        guard model.isFullscreen else { stopMenuBarTimer(); checkMenuBar(); return }
+        guard model.menuBarRevealed || NSEvent.mouseLocation.y >= screen.frame.maxY - 3 else { return }
+        menuBarDeadline = Date().addingTimeInterval(1)
+        guard menuBarTimer == nil else { return }
+        let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.checkMenuBar()
+            // Still sliding: keep going. At rest: stop a moment after the last cursor move.
+            let sliding = self.model.menuBarRevealed && self.model.menuBarOffset != 0
+            if !sliding && Date() > self.menuBarDeadline { self.stopMenuBarTimer() }
         }
-        if Date().timeIntervalSince(lastMenuBarCheck) > 0.15 { checkMenuBar() }
-        // The menu bar slides in / out a moment after the cursor moves: check again afterwards.
-        menuBarWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.checkMenuBar() }
-        menuBarWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
+        RunLoop.main.add(t, forMode: .common)
+        menuBarTimer = t
+    }
+
+    private func stopMenuBarTimer() {
+        menuBarTimer?.invalidate()
+        menuBarTimer = nil
     }
 
     private func checkMenuBar() {
-        lastMenuBarCheck = Date()
-        guard model.isFullscreen else {
-            if model.menuBarRevealed { model.menuBarRevealed = false }
-            return
+        let offset = model.isFullscreen ? menuBarPosition() : nil
+        let shown = offset != nil
+        let y = model.isFullscreen ? offset ?? Self.menuBarHiddenOffset : 0
+        guard model.menuBarRevealed != shown || model.menuBarOffset != y else { return }
+        // The menu bar's own movement is the animation.
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            if model.menuBarOffset != y { model.menuBarOffset = y }
+            if model.menuBarRevealed != shown { model.menuBarRevealed = shown }
         }
+    }
+
+    /// The menu bar's distance from the top edge in fullscreen (0 = fully down), nil when hidden.
+    private func menuBarPosition() -> CGFloat? {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let f = screen.frame
         let primaryHeight = NSScreen.screens.first?.frame.height ?? f.height
         let top = primaryHeight - f.maxY   // top edge of this screen in window-list coordinates
+        // macOS 27: status items have no windows of their own any more; the bar itself is one
+        // window that is on screen only while it is down (or sliding). Before: look for the items.
+        let barWindow = ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 27, minorVersion: 0, patchVersion: 0))
+        let level = Int(CGWindowLevelForKey(barWindow ? .mainMenuWindow : .statusWindow))
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        let shown = list.contains { w in
+        for w in list {
             guard (w[kCGWindowOwnerPID as String] as? pid_t) != ownPID,
-                  (w[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.statusWindow)),
+                  (w[kCGWindowLayer as String] as? Int) == level,
                   let b = w[kCGWindowBounds as String] as? NSDictionary,
-                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
-            return abs(r.minY - top) < 2 && r.minX >= f.minX && r.minX < f.maxX
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary),
+                  r.minX >= f.minX - 1, r.minX < f.maxX, r.height < 80 else { continue }
+            let y = r.minY - top
+            if barWindow {
+                if abs(r.width - f.width) < 2, y > -80, y < 2 { return min(0, y) }
+            } else if abs(y) < 2 {
+                return 0
+            }
         }
-        if model.menuBarRevealed != shown { model.menuBarRevealed = shown }
+        return nil
     }
 
     /// Turn a scroll over the idle island into volume steps, with the HUD as feedback.

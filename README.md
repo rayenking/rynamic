@@ -75,7 +75,8 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 - Colors: reverse of the system theme, match system, or custom (with a saved palette).
 - Adjustable idle width, height, logo size and tab icon size.
 - Idle widgets: battery (with optional percentage), clock, date, notification count.
-- Hides itself over fullscreen apps (optional). Open on hover and haptic feedback (optional).
+- Hides itself over fullscreen apps (optional) and slides in and out with the menu bar
+  when the cursor reaches the top. Open on hover and haptic feedback (optional).
 - Two-finger swipe over the idle island sets the volume: up or right for louder, down or
   left for quieter (optional, with a reverse switch).
 - Everything is configurable inside the island itself (gear tab).
