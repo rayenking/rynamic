@@ -53,20 +53,27 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
 
 ### Flowing color
 
-<table>
-  <tr>
-    <td align="center" width="50%"><img src="docs/images/alerts.gif" width="420"><br><sub>Short alerts</sub></td>
-    <td align="center" width="50%"><img src="docs/images/charging-colors.png" width="420"><br><sub>Charging colors</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="50%"><img src="docs/images/activity-pills.png" width="420"><br><sub>Music, recitation, calls, timer, recording</sub></td>
-    <td align="center" width="50%"><img src="docs/images/agent-pills.png" width="420"><br><sub>What the coding agent is doing</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="50%"><img src="docs/images/level-pills.png" width="420"><br><sub>Volume, brightness and the idle battery</sub></td>
-    <td align="center" width="50%"><img src="docs/images/island-slider.png" width="420"><br><sub>The whole island as a slider</sub></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/images/alerts.gif" width="720" alt="Short alerts">
+  <br><sub>Short alerts</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/activity-pills.png" width="49%" alt="Activities">
+  <img src="docs/images/agent-pills.png" width="49%" alt="Coding agent">
+  <br><sub>Music, recitation, calls, timer and recording · what the coding agent is doing</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/level-pills.png" width="49%" alt="Levels">
+  <img src="docs/images/charging-colors.png" width="49%" alt="Charging colors">
+  <br><sub>Volume, brightness and the idle battery · charging colors</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/island-slider.png" width="720" alt="Slider">
+  <br><sub>The whole island as a slider</sub>
+</p>
 
 <details>
 <summary>Every alert, frame by frame</summary>
