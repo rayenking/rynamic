@@ -15,7 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import skia
 import uharfbuzz as hb
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMAGES = os.path.join(HERE, "..", "images")
@@ -24,7 +24,8 @@ FONTS = os.environ.get("INTER_DIR", "/usr/share/fonts/opentype/inter")
 # ---------------------------------------------------------------- frame
 
 W, H, TALL = 1920, 1080, False
-CREAM, INK, NIGHT, PAPER = "#F2EFE9", "#111111", "#0B0B0E", "#F4F4F6"
+INK, NIGHT = "#19231B", "#0B0B0E"
+SHELL, DARK, SKY = "#EEEAE1", "#101812", "#CBD4E4"        # the island, light and dark, and the ground of the README pictures
 
 
 def setup(tall):
@@ -182,15 +183,92 @@ def to_skia(im):
     return skia.Image.fromarray(a, colorType=skia.kRGBA_8888_ColorType, copy=True).withDefaultMipmaps()
 
 
+def upscale(im, up):
+    """Bigger, with no dark rim where the picture is see-through."""
+    w, h = im.size; a = np.array(im.convert("RGBA")).astype(np.float32); a[..., :3] *= a[..., 3:] / 255
+    b = np.dstack([np.array(Image.fromarray(a[..., i]).resize((int(w * up), int(h * up)), LANCZOS)) for i in range(4)])
+    b[..., :3] /= np.maximum(b[..., 3:], 1) / 255
+    return Image.fromarray(np.clip(b + .5, 0, 255).astype(np.uint8))
+
+
+def sheet(name): return Image.open(os.path.join(IMAGES, name + ".png")).convert("RGBA")
+
+
+def lift(im, dark=False, solid=(), reach=41):
+    """Words and icons off a colored ground, as see-through ink, so the color can move behind them.
+    What lies in a `solid` box (x, y, w, h, radius) stays as it is."""
+    a = np.array(im.convert("RGB")).astype(np.float32); g = Image.fromarray(a[..., 0].astype(np.uint8))
+    first, then = (ImageFilter.MinFilter, ImageFilter.MaxFilter) if dark else (ImageFilter.MaxFilter, ImageFilter.MinFilter)
+    ground = np.array(g.filter(first(reach)).filter(then(reach)).filter(ImageFilter.GaussianBlur(2))).astype(np.float32)
+    pen = 238 if dark else rgb(INK)[0]
+    k = np.clip((ground - a[..., 0]) / (ground - pen), 0, 1); k = np.clip((k - .07) / .93, 0, 1)
+    rim = Image.new("L", (im.width, im.height)); r = min(64, im.height / 2)      # nothing from outside the island
+    ImageDraw.Draw(rim).rounded_rectangle([5, 5, im.width - 6, im.height - 6], r - 5, fill=255); k = k * (np.array(rim) > 0)
+    res = np.dstack([np.full_like(a, rgb(SHELL if dark else INK)), k * 255])
+    for x, y, w, h, r in solid:
+        m = Image.new("L", (im.width * 4, im.height * 4)); ImageDraw.Draw(m).rounded_rectangle([v * 4 for v in (x, y, x + w, y + h)], r * 4, fill=255)
+        m = np.array(m.resize(im.size, LANCZOS)).astype(np.float32)[..., None] / 255
+        x0, y0 = max(0, x - 3), max(0, y - 3); res[y0:y + h + 3, x0:x + w + 3, 3] = 0       # nothing left around it
+        res = res * (1 - m) + np.dstack([a, np.full(k.shape, 255.)]) * m
+        res[..., :3] = np.where(m > .004, a, res[..., :3])
+    return Image.fromarray(np.clip(res + .5, 0, 255).astype(np.uint8), "RGBA")
+
+
+#           picture, x, y, w, h, corner
+PANELS = {
+    "flow":   ("hero", 401, 277, 998, 419, 60),
+    "alerts": ("reply", 98, 84, 885, 492, 60),
+    "tiles":  ("home-tiles", 100, 78, 880, 564, 62),
+    "window": ("settings-window", 160, 74, 1480, 1252, 32),
+    "code":   ("code", 0, 0, 1280, 985, 84),
+    "classic": (None, 0, 0, 1000, 478, 54),
+}
+#           what stays solid when the words are lifted,                                                   wash, level, strength
+FLOW = {
+    "flow":   (((31, 27, 178, 63, 31), (40, 117, 221, 221, 62), (373, 245, 87, 87, 43)),                   "#A6619C", .468, 1.0),
+    "alerts": (((82, 24, 150, 56, 28), (47, 135, 69, 67, 17), (45, 260, 49, 48, 13), (45, 356, 49, 48, 13), (728, 139, 118, 58, 29)), "#5FB66C", 1.0, .6),
+}
+
+
 @functools.lru_cache(None)
 def panel(name, up=2):
-    im = Image.open(os.path.join(IMAGES, name + ".png")).convert("RGBA")
-    w, h = im.size
-    a = np.array(im).astype(np.float32); a[..., :3] *= a[..., 3:] / 255        # no dark rim when scaled
-    im = Image.merge("RGBA", [Image.fromarray(a[..., i]).resize((w * up, h * up), LANCZOS).point(lambda v: v).convert("L") for i in range(4)])
-    b = np.array(im).astype(np.float32); al = np.maximum(b[..., 3:], 1) / 255
-    b[..., :3] = np.clip(b[..., :3] / al, 0, 255)
-    return to_skia(Image.fromarray(b.astype(np.uint8))), w, h
+    pic, x, y, w, h, _ = PANELS[name]
+    im = classic() if name == "classic" else sheet(pic).crop((x, y, x + w, y + h))
+    if name in FLOW: im = lift(im, solid=FLOW[name][0])
+    return to_skia(upscale(im, up)), w, h
+
+
+def classic():
+    """The Classic layout is small in layouts.png. Its parts are in the other pictures at full size, so it is
+    put together from those, in the places and sizes it has there."""
+    im = Image.new("RGBA", (1000, 478), SHELL); q = 1000 / 1608                 # positions are read off a 3x crop
+    hero, tiles, menu = lift(sheet("hero").crop((401, 277, 1399, 696))), sheet("home-tiles"), sheet("menu")
+    def put(part, x, y, w, a=1.0):                                              # x, y: the middle
+        w = w * q; h = part.height * w / part.width; part = part.resize((round(w), round(h)), LANCZOS)
+        if a < 1: part.putalpha(part.getchannel("A").point(lambda v: int(v * a)))
+        im.alpha_composite(part, (round((x - 18) * q - w / 2), round((y - 18) * q - h / 2)))
+    def tight(src, box):
+        p = src.crop(box); return p.crop(p.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox())
+    art = sheet("hero").crop((441, 394, 662, 615)); m = Image.new("L", (884, 884)); ImageDraw.Draw(m).rounded_rectangle((2, 2, 881, 881), 248, fill=255)
+    art.putalpha(m.resize(art.size, LANCZOS)); put(art, 208, 482, 278)
+    name = sheet("layouts").crop((1236, 178, 1324, 204)).resize((880, 260), LANCZOS); put(name, 210, 97, 264)
+    big = Image.new("RGBA", (4000, 1912)); d = ImageDraw.Draw(big); k = 4 * q
+    def bar(x0, y0, x1, y1, r, c, a=255): d.rounded_rectangle([(x0 - 18) * k, (y0 - 18) * k, (x1 - 18) * k, (y1 - 18) * k], r * k, fill=(*rgb(c), a))
+    bar(69, 164, 182, 271, 30, "#4F7A42"); bar(391, 472, 1575, 487, 7.5, "#C6C5BB"); bar(391, 472, 936, 487, 7.5, INK)
+    bar(960, 579, 978, 636, 5, INK); bar(986, 579, 1004, 636, 5, INK); bar(760, 691, 811, 713, 11, INK, 175); bar(863, 692, 884, 713, 10.5, INK, 62)
+    im.alpha_composite(big.resize(im.size, LANCZOS))
+    house = tiles.crop((160, 556, 206, 600)); g = np.array(house).astype(np.float32); v = np.clip((g[..., 0] - 82) / (250 - 82), 0, 1)
+    put(tight(Image.fromarray(np.dstack([np.full(g.shape[:2] + (3,), 255), v * 255]).astype(np.uint8), "RGBA"), (0, 0, 46, 44)), 125, 219, 58)
+    for x, w, box in ((262, 46, (222, 38, 258, 80)), (399, 56, (278, 38, 322, 80)), (534, 48, (344, 38, 382, 80)), (669, 40, (406, 38, 442, 80)),
+                      (806, 67, (460, 38, 512, 80)), (942, 45, (528, 38, 566, 80)), (1077, 52, (590, 38, 632, 80))): put(tight(hero, box), x, 219, w)
+    for x, w, box in ((1168, 51, (706, 40, 746, 76)), (1263, 43, (768, 40, 800, 76)), (1391, 98, (820, 40, 886, 76)), (1511, 98, (894, 40, 962, 76)),
+                      ): put(tight(hero, box), x, 96, w)
+    gray = lift(menu, reach=61)
+    put(tight(gray, (312, 172, 358, 216)), 1380, 219, 47, .75); put(tight(gray, (524, 172, 568, 216)), 1516, 219, 48, .75)
+    put(tight(hero, (294, 128, 530, 178)), 529, 350, 273); put(tight(hero, (294, 186, 434, 218)), 491, 421, 198, .82)
+    put(tight(hero, (810, 274, 872, 304)), 433, 529, 78, .55); put(tight(hero, (894, 274, 960, 304)), 1533, 529, 80, .55)
+    put(tight(hero, (288, 268, 344, 308)), 804, 607, 68); put(tight(hero, (490, 268, 546, 308)), 1161, 607, 68)
+    return im
 
 
 # Where each island sits in the sheets: (sheet, x, y, w, h). Light column first, dark second.
@@ -202,11 +280,12 @@ def alert(sheet, y, x, w): return ((sheet + "-light", x, y, w, 84), (sheet + "-d
 
 #        name        where                                              wash color  level  how strong a pixel must be to be ink (light, dark)
 PILLS = {
-    "music":     (row("activity-pills", 0),                               "#C23A86", .47, (.36, .52)),
+    "music":     ((("pills", 96, 195, 416, 54), ("pills", 564, 195, 415, 54)),  "#A6619C", .468, ((27, 12, 31, 30, 7),)),
     "quran":     (row("activity-pills", 1),                               "#4C8A53", .64, (.36, .40)),
     "call":      (row("activity-pills", 2),                               "#43A047", 1.0, (.26, .38)),
     "ring":      (row("activity-pills", 4),                               "#43A047", 1.0, (.34, .38)),
-    "timer":     (row("activity-pills", 5),                               "#DB5A26", .70, (.36, .50)),
+    "timer":     ((("pills", 96, 293, 354, 54), ("pills", 564, 293, 353, 54)),  "#F9A83C", 1.0, ()),
+    "two":       ((("pills", 96, 391, 354, 54), ("pills", 564, 391, 353, 54)),  "#F9A83C", 0.0, ((5, 5, 344, 44, 22),)),
     "record":    (row("activity-pills", 6),                               "#FF3B4E", 1.0, (.42, .50)),
     "volume":    (row("level-pills", 0, 440, (48, 528)),                  "#3D6BE8", .60, (.42, .50)),
     "bright":    (row("level-pills", 2, 440, (48, 528)),                  "#C07A20", .75, (.42, .50)),
@@ -229,6 +308,9 @@ PILLS = {
 }
 
 
+SOFT = ("airpods", "caps", "done", "lowpower", "low", "full", "ask", "record")        # words in their own color need a paler ground
+
+
 @functools.lru_cache(None)
 def ink(name, dark=False):
     """Icon and words of an island, lifted off its color so the wash can move behind them."""
@@ -236,6 +318,7 @@ def ink(name, dark=False):
     sheet, x, y, w, h = night_ if dark else light
     im = Image.open(os.path.join(IMAGES, sheet + ".png")).convert("RGB").crop((x, y, x + w, y + h))
     up = 4 if h < 100 else 3
+    if sheet == "pills": return to_skia(upscale(lift(im, dark, cut, 25), up)), w * 60 / h        # the new pills: true ink, no threshold
     a = np.array(im.resize((w * up, h * up), LANCZOS)).astype(np.float32) / 255
     d = a.max(2) if dark else 1 - a.min(2)
     lo = cut[1 if dark else 0]
@@ -247,31 +330,46 @@ def ink(name, dark=False):
     return to_skia(Image.fromarray(rgba)), w * 60 / h
 
 
-def wave(c, x, y, w, h, level, kick, target, tint, strength=1.0, light=False):
-    """LevelWash: two wavy sheets of color that end at `level`."""
+def wave(c, x, y, w, h, level, kick, target, tint, strength=1.0, pt=None):
+    """LevelWash as Flow paints it: two wavy sheets of color that end at `level`. `pt` is one point of the app."""
     if level <= .002: return
     for back in (True, False):
         rough = clamp(target - kick); room = min(1, level * 12)
-        amp = h * .13 * (.25 + .75 * rough) * room
+        amp = min(9 * (pt or h / 27), h * .13) * (.25 + .75 * rough) * room
         phase = 1.5 - kick * 4 if back else kick * 5
-        edge = w * level + (h * .12 * room if back else 0) + (amp * 2 if level > .97 else 0)
+        edge = w * level + (min(9 * (pt or h / 27), h * .12) * room if back else 0) + (amp * 2 if level > .97 else 0)
         p = skia.Path(); p.moveTo(x, y)
         for i in range(17):
             v = i / 16
             p.lineTo(x + max(0, edge + amp * math.sin(v * 2.4 * math.pi + phase)), y + h * v)
         p.lineTo(x, y + h); p.close()
-        a, b = (.05, .20) if back else (.10, .36)
+        a, b = (.21, .28) if back else (.378, .504)
         q = skia.Paint(AntiAlias=True)
-        q.setShader(skia.GradientShader.MakeLinear([(x, 0), (x + w * max(.05, level), 0)], [col(tint, a * strength), col(tint, min(1, b * strength))]))
+        q.setShader(skia.GradientShader.MakeLinear([(x, 0), (x + w * max(.05, level), 0)], [col(tint, min(1, a * strength)), col(tint, min(1, b * strength))]))
         c.drawPath(p, q)
 
 
 @functools.lru_cache(None)
 def sprite(name, dark):
     """A settled island with its shadow, for the wall."""
-    w, h = int(natural(name) * 200) + 200, 400
+    w, h = int(natural(name) * 200) + (640 if name == "two" else 200), 400
     s = skia.Surface(w, h); island(s.getCanvas(), w / 2, h / 2, 200, name, 9, dark=dark, shadow=.13)
     return s.makeImageSnapshot().withDefaultMipmaps(), w, h
+
+
+@functools.lru_cache(None)
+def cover():
+    return to_skia(upscale(sheet("hero").crop((445, 398, 658, 611)), 2))
+
+
+def moon(c, x, y, h, k, a=1.0, shadow=.35):
+    """Tiles: the second activity, a small circle that comes out from behind the pill."""
+    if k <= .01: return
+    r = h / 2 * lerp(.6, 1, k); x -= (1 - k) * h * 1.1
+    p = skia.Path(); p.addCircle(x, y, r)
+    if shadow > 0: c.drawCircle(x, y + h * .22, r, paint("#000000", shadow * a * clamp(k), h * .26))
+    c.save(); c.clipPath(p, True)
+    c.drawImageRect(cover(), skia.Rect.MakeXYWH(x - r, y - r, 2 * r, 2 * r), MIP, skia.Paint(AntiAlias=True, Alphaf=clamp(a))); c.restore()
 
 
 def natural(name): return ink(name)[1] / 60          # width for a height of 1
@@ -286,11 +384,12 @@ def island(c, cx, cy, h, name, t=9.0, dark=False, w=None, a=1.0, ink_a=1.0, ink_
     rr = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(x, y, w, h), h / 2, h / 2)
     if shadow > 0:
         c.save(); c.translate(0, h * .22); c.drawRRect(rr, paint("#000000", shadow * a, h * .26)); c.restore()
-    c.drawRRect(rr, paint("#000000" if dark else "#FFFFFF", a))
+    if name == "two": moon(c, x + w + h * .62, cy, h, spring(t - .22, .40, .66), a, shadow)
+    c.drawRRect(rr, paint(DARK if dark else SHELL, a))
     if a < .02: return
     c.save(); c.clipRRect(rr, True)
     lv = lv if level is None else level
-    wave(c, x, y, w, h, lv * spring(t - .06, .55, .85), 1 - (1 - prog(t, 0, 1.1)) ** 2, 1, tint, a * (1.5 if dark else 1))
+    wave(c, x, y, w, h, lv * spring(t - .06, .55, .85), 1 - (1 - prog(t, 0, 1.1)) ** 2, 1, tint, a * (.62 if name in SOFT else 1) * (1.5 if dark and name not in ("music", "timer") else 1))
     if t < 1.2:                                                                 # the light that passes over
         g = prog(t, .25, .7); gx = x - h + (w + 2 * h) * g
         q = skia.Paint(); q.setShader(skia.GradientShader.MakeLinear([(gx - h, 0), (gx + h, h * .6)], [col("#FFFFFF", 0), col("#FFFFFF", .30 * a * math.sin(math.pi * g)), col("#FFFFFF", 0)]))
@@ -319,18 +418,39 @@ def project(cx, cy, w, h, rx=0.0, ry=0.0, rz=0.0, z=0.0, eye=2200.0):
     return m
 
 
-RADIUS = {"notification": 58, "detail": 60, "history": 66, "shelf": 66, "timer-card": 66, "menu": 66, "settings": 66, "code": 84}
+RADIUS = {n: q[5] for n, q in PANELS.items()}
+TILES = [(24, 24, 408, 200), (448, 24, 196, 200), (660, 24, 196, 200), (24, 240, 408, 200), (448, 240, 196, 200), (660, 240, 196, 200), (24, 460, 832, 80)]
+WARM = skia.ColorFilters.Matrix([238 / 244, 0, 0, 0, 0, 0, 234 / 244, 0, 0, 0, 0, 0, 225 / 246, 0, 0, 0, 0, 0, 1, 0])      # older pictures, in the shell's color
 
 
-def card(c, name, s, a=1.0, dim=0.0, shadow=.55):
+def inside(c, name, s, a=1.0, t=9.0, ink_a=1.0, ink_blur=0.0):
+    """What a panel holds, centred on 0,0. `t` is how long it has been open: in Flow the color runs in, in Tiles they land."""
+    img, w, h = panel(name); w *= s; h *= s; x, y = -w / 2, -h / 2
+    q = skia.Paint(AntiAlias=True, Alphaf=clamp(a * ink_a))
+    if ink_blur > .3: q.setImageFilter(skia.ImageFilters.Blur(ink_blur, ink_blur))
+    if name == "code": q.setColorFilter(WARM)
+    if name in FLOW:
+        _, tint, lv, st = FLOW[name]
+        wave(c, x, y, w, h, (lv + .004 * min(t, 4)) * spring(t, .62, .86), 1 - (1 - prog(t, 0, 1.2)) ** 2, 1, tint, st * a, pt=2 * s)
+    if name == "tiles" and t < 1.2:
+        for i, (tx, ty, tw, th) in enumerate(TILES):
+            k = 1 if i == 3 else spring(t - .045 * i, .42, .62)                                  # small until it is in focus, then each one lands. The verse stays still
+            z = lerp(.80, 1, k); mx, my = x + (tx + tw / 2) * s, y + (ty + th / 2) * s
+            r = skia.Rect.MakeXYWH(mx - tw * s * z / 2, my - th * s * z / 2, tw * s * z, th * s * z)
+            c.save(); c.clipRRect(skia.RRect.MakeRectXY(r, min(44, th / 2) * s * z, min(44, th / 2) * s * z), True)
+            c.drawImageRect(img, skia.Rect.MakeXYWH(tx * 2, ty * 2, tw * 2, th * 2), r, MIP, q); c.restore()
+        return
+    c.drawImageRect(img, skia.Rect.MakeXYWH(x, y, w, h), MIP, q)
+
+
+def card(c, name, s, a=1.0, dim=0.0, shadow=.55, t=9.0):
     """A panel, centred on 0,0 in the current space."""
-    img, w, h = panel(name); w *= s; h *= s; r = RADIUS[name] * s
+    _, w, h = panel(name); w *= s; h *= s; r = RADIUS[name] * s
     rr = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(-w / 2, -h / 2, w, h), r, r)
     if shadow > 0:
         c.save(); c.translate(0, 34 * s); c.drawRRect(rr, paint("#000000", shadow * a, 42 * s)); c.restore()
     c.save(); c.clipRRect(rr, True)
-    c.drawRRect(rr, paint(PAPER, a))
-    c.drawImageRect(img, skia.Rect.MakeXYWH(-w / 2, -h / 2, w, h), MIP, skia.Paint(AntiAlias=True, Alphaf=clamp(a)))
+    c.drawRRect(rr, paint(SHELL, a)); inside(c, name, s, a, t)
     if dim > 0: c.drawRRect(rr, paint("#000000", dim * a))
     c.restore()
 
@@ -373,7 +493,7 @@ def flood(c, t, t0, color, d=.42):
 BEAT = 60 / 112                                 # every cut sits on this; sound.py plays to it
 T_IN, T_ONE, T_CUTS = 0.0, 4 * BEAT, 7 * BEAT
 CUTS = [  # name, word, color of the room, seconds
-    ("music", "Music", "#C9307C", BEAT), ("call", "Calls", "#2F9E4B", BEAT), ("timer", "Timers", "#EE6C24", BEAT),
+    ("music", "Music", "#93408C", BEAT), ("call", "Calls", "#2F9E4B", BEAT), ("two", "Timers", "#E2701F", BEAT),
     ("volume", "Volume", "#3A62E0", BEAT), ("charging", "Battery", "#2C9BD6", BEAT), ("airpods", "AirPods", "#4B45C9", BEAT),
     ("record", "Recording", "#E03144", BEAT), ("quran", "Quran", "#2E6B4A", 2 * BEAT),      # a quiet moment before the rest
 ]
@@ -452,7 +572,7 @@ def idle(c, cx, cy, h, ratio, a=1.0):
     img, w0, h0 = idle_ink()
     w = max(h, h * ratio); rr = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(cx - w / 2, cy - h / 2, w, h), h / 2, h / 2)
     c.drawRRect(rr, paint("#FFFFFF", .35 * a, h * .5))
-    c.drawRRect(rr, paint(PAPER, a))
+    c.drawRRect(rr, paint(SHELL, a))
     # the monogram stays left, the battery right, as the island grows
     m = clamp((ratio - 2.6) / 2.4) * a
     k = h / h0; p = skia.Paint(AntiAlias=True, Alphaf=m)
@@ -508,68 +628,68 @@ def s_note(c, t):
         fill(c, mix(CUTS[-1][2], "#FFFFFF", .10), mix(CUTS[-1][2], "#000000", .12)); flood(c, t, T_NOTE - .16, NIGHT)
         with layer(c, smooth(prog(u, .12, .18))): night(c, t, "#6FA8FF", .5, .40, .24)
     else: night(c, t, "#6FA8FF", .5, .40, .24)
-    grow = spring(u - .02, .46, .74); opened = spring(u - 2 * BEAT + .06, .46, .76)
+    grow = spring(u - .02, .46, .74); opened = spring(u - 2 * BEAT + .06, .46, .80)
     zoom = inout(prog(u, 1.55, .75))
-    s1, s2 = pick((1.42, 1.42), (1.17, 1.10))
-    _, w1, h1 = panel("notification"); _, w2, h2 = panel("detail")
+    s1 = pick(1.24, 1.10); _, pw, ph = panel("alerts"); pw *= s1; ph *= s1
     h0 = pick(150, 116); w0 = natural("quran") * h0
-    w = lerp(lerp(w0, w1 * s1, grow), w2 * s2, opened); h = lerp(lerp(h0, h1 * s1, grow), h2 * s2, opened)
-    r = lerp(min(h, h0) / 2, lerp(RADIUS["notification"] * s1, RADIUS["detail"] * s2, opened), grow)
-    reply = ((175 + 309) / 2 * 880 / 760 - 440, 762 / 1 * 0 + 188 - 121)        # centre of the Reply button
-    cy = CY() - pick(20, 60)
-    cam = lerp(1, pick(1.75, 1.6), zoom) * (1 + .012 * u)
-    fx, fy = reply[0] * s2 * zoom * .86, reply[1] * s2 * zoom * .55
+    ry, rh = (171 - 246) * s1, 146 * s1                                         # the newest message: the island opens around it
+    k = min(1, opened); over = 1 + .10 * max(0, opened - 1)
+    w = lerp(w0, pw, grow); h1 = lerp(h0, rh, grow)
+    top, bottom = lerp(ry - h1 / 2, -ph / 2, k), lerp(ry + h1 / 2, ph / 2, k); h = bottom - top
+    r = lerp(h0 / 2, RADIUS["alerts"] * s1, grow)
+    reply = ((728 + 59) * s1 - pw / 2, (139 + 29) * s1 - ph / 2)                # centre of the Reply button
+    cy = CY() - pick(34, 60)
+    cam = lerp(1, pick(1.62, 1.75), zoom) * (1 + .012 * u) * over
+    fx, fy = reply[0] * zoom * pick(.80, .92), reply[1] * zoom * pick(1.0, .8)
     gone = inn(prog(u, 2.86, .35))
     c.save(); c.translate(CX() - pick(gone * W * 1.35, 0), cy - pick(0, gone * H * .9)); c.scale(cam, cam); c.translate(-fx, -fy)
-    m = project(W / 2, H / 2, w, h, rx=lerp(0, 9, zoom), ry=lerp(0, -10, zoom)); m.postTranslate(-W / 2, -H / 2); c.concat(m)
-    rr = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(-w / 2, -h / 2, w, h), r, r)
+    m = project(W / 2, H / 2, pw, ph, rx=lerp(0, 9, zoom), ry=lerp(0, -10, zoom)); m.postTranslate(-W / 2, -H / 2); c.concat(m)
+    c.translate(0, -ry * (1 - k) + pick(34, 60) * (1 - k))
+    rr = skia.RRect.MakeRectXY(skia.Rect.MakeLTRB(-w / 2, top, w / 2, bottom), min(r, h / 2), min(r, h / 2))
     c.save(); c.translate(0, 34); c.drawRRect(rr, paint("#000000", .5, 46)); c.restore()
-    c.drawRRect(rr, paint(PAPER)); c.save(); c.clipRRect(rr, True)
-    a1 = smooth(prog(u, .10, .22)) * (1 - smooth(prog(u, .98, .16))); a2 = smooth(prog(u, 1.08, .24))
-    for nm, a, s, pw, ph in (("notification", a1, s1, w1, h1), ("detail", a2, s2, w2, h2)):
-        if a > 0:
-            q = skia.Paint(AntiAlias=True, Alphaf=a)
-            if a < 1: q.setImageFilter(skia.ImageFilters.Blur((1 - a) * 14, (1 - a) * 14))
-            c.drawImageRect(panel(nm)[0], skia.Rect.MakeXYWH(-pw * s / 2, -ph * s / 2, pw * s, ph * s), MIP, q)
+    c.drawRRect(rr, paint(SHELL)); c.save(); c.clipRRect(rr, True)
+    a1 = smooth(prog(u, .10, .22)); inside(c, "alerts", s1, 1, u - .06, ink_a=a1, ink_blur=(1 - a1) * 14)
+    if zoom > 0: spotlight(c, "alerts", s1, (728, 139, 118, 58), .84 * zoom)
     c.restore()
-    if u < .3: c.save(); c.translate(-CX(), -CY()); leave(c, "quran", w, h, expo(prog(u, 0, .28))); c.restore()
-    if zoom > 0:
-        c.save(); c.scale(1, 1); spotlight(c, "detail", s2, (202, 161, 156, 54), .62 * zoom); c.restore()
-        tap = prog(u, TAP, .5)
-        if tap > 0: c.drawCircle(reply[0] * s2, reply[1] * s2, 20 + 95 * out(tap), paint("#FFFFFF", .8 * (1 - tap), Style=skia.Paint.kStroke_Style, StrokeWidth=4))
+    if u < .3: c.save(); c.translate(-CX(), ry - CY()); leave(c, "quran", w, h, expo(prog(u, 0, .28))); c.restore()
+    tap = prog(u, TAP, .5)
+    if tap > 0: c.drawCircle(*reply, 20 + 95 * out(tap), paint("#FFFFFF", .8 * (1 - tap), Style=skia.Paint.kStroke_Style, StrokeWidth=4))
     c.restore()
-    say(c, u, pick("Answer *without leaving.*", "Answer|*without leaving.*"), CX(), pick(H * .82, 1130), pick(112, 128), .30, 1.42)
-    say(c, u, "Just *reply.*", CX(), pick(H * .86, 1190), pick(128, 142), 1.86, 2.80)
+    say(c, u, pick("Answer *without leaving.*", "Answer|*without leaving.*"), CX(), pick(H * .86, 1190), pick(112, 128), .30, 1.42)
+    say(c, u, "Just *reply.*", CX(), pick(H * .88, 1230), pick(128, 142), 1.86, 2.80)
 
 
-TABS = [("history", "Every *notification*", "#8FA6C8"), ("shelf", "A *shelf* for files", "#9E8FD0"),
-        ("timer-card", "Your *timers*", "#E89A4A"), ("menu", "Quick *tools*", "#6FB8A0")]
+TABS = [("flow", "*Flow.* Color fills it.", "#B07BB0"), ("tiles", "*Tiles.* All at a glance.", "#E0A05A"),
+        ("classic", "*Classic.* The original.", "#7FA873"), ("window", "Preview it *live.*", "#8FA6D0")]
 
 
 def s_tabs(c, t):
-    """A whip pan along the tabs: the one in focus is sharp, the others turn away into the dark."""
+    """A whip pan along the three layouts, then the window where you pick one. The one in focus is sharp,
+    the others turn away into the dark."""
     u = t - T_TABS; step = TAB
     pos = -1.25 + 1.25 * expo(prog(u, 0, .62))
     for i in range(1, 4): pos += expo(prog(u, i * step - .04, .60))
     pos += 1.5 * inn(prog(u, 8 * BEAT - .32, .32))
     f = clamp(pos, 0, 3); i0 = int(min(2, f)); tint = mix(TABS[i0][2], TABS[i0 + 1][2], f - i0)
     night(c, t, tint, .5, .42, .30)
-    s = pick(1.28, 1.08)
     for i in sorted(range(4), key=lambda i: -abs(i - pos)):
-        off = i - pos
+        off = i - pos; name = TABS[i][0]; _, w, h = panel(name)
         if abs(off) > 2.2: continue
+        s = pick(1.20, .98) * (1.10 if name == "tiles" else 1) if name != "window" else pick(.65, .66)
+        shown = u - (i * step - .04 if i else .12) - .10; s *= 1 + .022 * clamp(shown, 0, 2)      # closer, slowly
+        w *= s; h *= s
         side = math.copysign(min(1, abs(off)) ** .9, off)
-        if TALL: m = project(CX(), CY() - 60 + off * 930, 880 * s, panel(TABS[i][0])[2] * s, rx=side * -42, z=-abs(off) * 420)
-        else: m = project(CX() + off * 1120, H * .43, 880 * s, panel(TABS[i][0])[2] * s, ry=side * -46, z=-abs(off) * 420)
+        if TALL: m = project(CX(), CY() - 60 + off * 930, w, h, rx=side * -42, z=-abs(off) * 420)
+        else: m = project(CX() + off * 1160, H * .43, w, h, ry=side * -46, z=-abs(off) * 420)
         away = clamp(abs(off))
         c.save(); c.concat(m)
         if away > .05 and abs(off) > .5:
-            with layer(c, 1, away * 7, (880 * s + 60, panel(TABS[i][0])[2] * s + 60)): card(c, TABS[i][0], s, dim=.62 * away, shadow=0)
-        else: card(c, TABS[i][0], s, dim=.62 * away)
+            with layer(c, 1, away * 7, (w + 60, h + 60)): card(c, name, s, dim=.62 * away, shadow=0, t=shown)
+        else: card(c, name, s, dim=.62 * away, t=shown)
         c.restore()
     for i, (_, label, _) in enumerate(TABS):
         a = i * step + (.10 if i == 0 else .06)
-        say(c, u, label, CX(), pick(H * .925, 1290), pick(100, 116), a, a + step - .24 if i < 3 else 8 * BEAT - .38, step=.045, leave=.14)
+        say(c, u, label, CX(), pick(H * .925, 1290), pick(100, 108), a, a + step - .24 if i < 3 else 8 * BEAT - .38, step=.045, leave=.14)
 
 
 def s_code(c, t):
@@ -653,7 +773,7 @@ def s_wall(c, t):
     """Light and dark, all of it at once, seen from further and further back, then into one point."""
     u = t - T_WALL
     if u < .5: s_tint(c, t)
-    seen = flood(c, t, T_WALL, CREAM, .46)
+    seen = flood(c, t, T_WALL, SKY, .46)
     names = list(PILLS); back = expo(prog(u, .02, 1.4)); go = inn(prog(u, 3 * BEAT + .02, .51))
     z = lerp(2.6, 1.0, back) * (1 - go * .93)
     c.save(); c.clipPath(seen, True); c.translate(CX(), pick(H / 2, CY())); c.scale(z, z); c.rotate(-11 + go * 50)
@@ -668,12 +788,12 @@ def s_wall(c, t):
                 if abs(sx) < W * .95 and abs(sy) < H * .85:
                     img, iw, ih = sprite(n, dark); k = h / 200
                     c.drawImageRect(img, skia.Rect.MakeXYWH(x + w / 2 - iw * k / 2, r * dy - ih * k / 2, iw * k, ih * k), MIP, skia.Paint())
-                x += w + h * .5; j += 1
+                x += w + h * (1.7 if n == "two" else .5); j += 1
     c.restore()
     veil = smooth(prog(u, .25, .4)) * (1 - prog(u, 1.50, .25))
     if veil > 0:                                                                # clear the middle for the words
         c.save(); c.translate(CX(), pick(H / 2, CY() + 30)); c.scale(pick(1.45, 1.0), pick(.42, .55))
-        for r_ in (900, 820, 740): glow(c, 0, 0, r_, CREAM, .95 * veil)
+        for r_ in (900, 820, 740): glow(c, 0, 0, r_, SKY, .95 * veil)
         c.restore()
     say(c, u, pick("Light. Dark. *Yours.*", "Light. Dark.|*Yours.*"), CX(), pick(H / 2 + 36, CY() - 10), pick(124, 140), .24, 1.48, color=INK, step=.06)
 
@@ -698,16 +818,16 @@ def svgpath(d):
 
 
 def tile(c, cx, cy, s, a=1.0):
-    """The app icon: the monogram on an ink tile, so it stands on the cream."""
+    """The app icon: the monogram on an ink tile, so it stands on the light ground."""
     c.save(); c.translate(cx, cy); c.scale(s / 824, s / 824)
     rr = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(-412, -412, 824, 824), 186, 186)
-    c.save(); c.translate(0, 70); c.drawRRect(rr, paint("#6B5E4A", .35 * a, 70)); c.restore()
-    c.drawRRect(rr, paint(CREAM, a)); c.translate(-512, -512); c.drawPath(mark(), paint(INK, a)); c.restore()
+    c.save(); c.translate(0, 70); c.drawRRect(rr, paint("#3C4A66", .30 * a, 70)); c.restore()
+    c.drawRRect(rr, paint(SHELL, a)); c.translate(-512, -512); c.drawPath(mark(), paint(INK, a)); c.restore()
 
 
 def s_logo(c, t):
     u = t - T_LOGO
-    k = smooth(prog(u, 0, .45)); fill(c, mix(mix(CREAM, "#FFFFFF", .10), "#FCFBF9", k), mix(mix(CREAM, "#000000", .12), "#F1EEE8", k))
+    k = smooth(prog(u, 0, .45)); fill(c, mix(mix(SKY, "#FFFFFF", .10), "#E3E8F2", k), mix(mix(SKY, "#000000", .12), "#C3CEE1", k))
     glow(c, CX(), pick(H * .45, CY()), W * .6, "#FFFFFF", .9 * k)
     pop = .12 + .88 * spring(u + .06, .46, .60); go = inout(prog(u, .50, .55))
     size = pick(230, 270)
@@ -737,7 +857,7 @@ def s_logo(c, t):
     if k > 0:
         s = "Free and open source"; url = "github.com/rayenking/rynamic"
         yy = pick(H * .45 + 372, ys + 790)
-        for j, (txt, wt, cc) in enumerate(((s, "SemiBold", "#6E685E"), (url, "SemiBold", INK))):
+        for j, (txt, wt, cc) in enumerate(((s, "SemiBold", "#4F5A70"), (url, "SemiBold", INK))):
             b, a = shape(txt, wt, pick(38, 46), -.01)
             c.drawTextBlob(b, CX() - a / 2, yy + j * pick(58, 70) + (1 - k) * 24, paint(cc, k, (1 - k) * 8))
 

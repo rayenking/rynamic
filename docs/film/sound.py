@@ -206,6 +206,7 @@ def effects():
         gentle = name == "quran"
         flood(at - .16, .38 if gentle else 1, i)
         if not gentle: both(pop(scale[i]), at + .02, .34, 0, .5); both(pop(scale[i] + 12, .07), at + .05, .08, 0, .5)
+        if name == "two": both(pop(88, .09), at + .24, .20, .45, .5)                 # the second activity comes out
         at += d
     # the message
     T = F.T_NOTE
@@ -217,6 +218,7 @@ def effects():
     # past the tabs
     both(sweep_pan(air(.62, 380, 2600, .52, seed=23), .8, -.8), F.T_TABS - .30, .46)
     for i in range(1, 4): both(sweep_pan(air(.40, 500, 2200, .36, seed=30 + i), .7, -.7), F.T_TABS + i * F.TAB - .14, .30); both(tick(900 + 120 * i), F.T_TABS + i * F.TAB + .02, .20)
+    for i in range(7): both(tick(1000 + 90 * i, .035), F.T_TABS + F.TAB + .10 + i * .045, .13, (-.3, .1, .4, -.3, .1, .4, 0)[i], .3)      # the tiles land
     both(sweep_pan(air(.55, 420, 2600, .62, seed=24), .6, -.8), F.T_CODE - .36, .36)
     # the panel, the light, the dive
     T = F.T_CODE

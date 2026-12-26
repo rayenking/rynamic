@@ -20,19 +20,24 @@ Everything sits on a 112 BPM beat, so a cut and its sound always meet.
 
 | Seconds | Beat | Scene | Pictures |
 | --- | --- | --- | --- |
-| 0.0 | 0 | Small messages fill the frame, then fall into one place | activity-pills, level-pills, charging-colors, alert-frames-light, charging-frames-light |
+| 0.0 | 0 | Small messages fill the frame, then fall into one place | pills, activity-pills, level-pills, charging-colors, alert-frames-light, charging-frames-light |
 | 2.1 | 4 | One island | idle |
-| 3.8 | 7 | The island stays put. Its color floods the room, and it is something else | activity-pills, level-pills, charging-colors, alert-frames-light |
-| 8.6 | 16 | A message opens, the camera goes to Reply | notification, detail |
-| 11.8 | 22 | A whip pan along the tabs | history, shelf, timer-card, menu |
+| 3.8 | 7 | The island stays put. Its color floods the room, and it is something else. A song waits beside the timer, as in Tiles | pills, hero, activity-pills, level-pills, charging-colors, alert-frames-light |
+| 8.6 | 16 | The island opens around a message, the camera goes to Reply | reply |
+| 11.8 | 22 | A whip pan along Flow, Tiles and Classic, then the Settings window with its preview | hero, home-tiles, layouts, menu, settings-window |
 | 16.1 | 30 | The Code tab at an angle, a light on the edit, a dive into its island | code |
 | 18.2 | 34 | The agent's steps on a turning wheel | agent-pills, alert-frames-light |
 | 21.4 | 40 | One island in five colors | charging-colors |
 | 23.6 | 44 | Light and dark, everything at once, then into the logo | all the pill sheets |
 | 25.7 | 48 | Name and address | assets/icon.svg |
 
+In Flow the color is drawn live, with the words and icons lifted off the picture, so it runs in as it
+does in the app. The Classic panel is small in `layouts.png`, so it is put together from the same parts
+in the larger pictures. When the look of the app changes, update the pictures and then the boxes in
+`PILLS`, `PANELS` and `FLOW`.
+
 The two versions share the timing. The tall one has its own layout: colors rise from the bottom,
-the tabs pass upwards, and words stay clear of the top and the bottom of the screen, where the
+the layouts pass upwards, and words stay clear of the top and the bottom of the screen, where the
 Reels and Shorts buttons are.
 
 ## Sound
