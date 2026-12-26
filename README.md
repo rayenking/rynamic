@@ -53,10 +53,6 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
     <td align="center"><img src="docs/images/alerts.gif" width="420"><br><sub>Short alerts</sub></td>
     <td align="center"><img src="docs/images/charging-colors.png" width="420"><br><sub>Charging colors</sub></td>
   </tr>
-  <tr>
-    <td align="center"><img src="docs/images/activity-pills.png" width="420"><br><sub>Music, recitation, calls, timer and recording</sub></td>
-    <td align="center"><img src="docs/images/agent-pills.png" width="420"><br><sub>What the coding agent is doing</sub></td>
-  </tr>
 </table>
 
 ## Features
