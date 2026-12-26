@@ -5,7 +5,7 @@
 <p align="center">A <i>Dynamic Island</i> for your Mac: notifications, live activities, media and quick tools in one small island at the top of the screen.</p>
 
 <p align="center">
-  <img src="docs/demo.gif" width="800" alt="Rynamic demo">
+  <img src="docs/demo.gif" width="800" alt="Rynamic demo: messages, music, calls, timers and a coding agent in one island">
   <br>
   <sub><a href="docs/demo.mp4">Watch the video (MP4)</a> · <a href="docs/demo-short.mp4">vertical version</a></sub>
 </p>
@@ -393,16 +393,17 @@ never their contents.
 
 ## Demo mode
 
-The screenshots and the island in the video are recorded from the real app in **demo mode**,
-which ignores real notifications and shows sample ones. In the video, the MacBook, its desktop
-and the browser window are drawn around that recording ([`docs/video`](docs/video), Remotion).
+The screenshots are taken from the real app in **demo mode**, which ignores real notifications
+and shows sample ones. The video at the top is animated from those pictures
+([`docs/film`](docs/film), Python). An earlier, longer demo puts a recording of the island on a
+drawn MacBook ([`docs/video`](docs/video), Remotion).
 
 ```sh
 open -a Rynamic --args --demo
 ```
 
-For the video, `backdrop:key` puts a solid magenta backdrop behind the island so the
-recording can be keyed out and placed on the drawn screen.
+For that recording, `backdrop:key` puts a solid magenta backdrop behind the island so it
+can be keyed out and placed on the drawn screen.
 
 To start demo mode:
 
