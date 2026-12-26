@@ -153,6 +153,16 @@ final class QuranStore: ObservableObject {
     private var player: AVQueuePlayer?
     private var endObserver: NSObjectProtocol?
     private var timeObserver: Any?
+    private var failObserver: NSObjectProtocol?
+    private var stateObserver: NSKeyValueObservation?
+    private var itemObservers: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    /// Gives up when the audio stays stuck loading this long (offline, server down).
+    private static let stallLimit: TimeInterval = 20
+    private var stallWork: DispatchWorkItem?
+    /// The queued next verse could not be loaded: say so when the current one ends.
+    private var nextFailed = false
+    /// The reciter changed while paused: resuming starts the verse over with the new one.
+    private var staleRecitation = false
     /// Keep reciting the next verses of the surah (reader); off for a single verse (card).
     private var continuous = false
     /// Whole-surah file playing ("<reciter>-<surah>"): the verse comes from the time.
@@ -459,31 +469,32 @@ final class QuranStore: ObservableObject {
         guard ayah(r) != nil else { return }
         let player = ensurePlayer()
         continuous = continuing
+        staleRecitation = false
+        nextFailed = false
         activeWord = nil
         activeProgress = 0
         let key = "\(rc.id)-\(r.surah)"
         if continuing, let ch = chapters[key], let span = ch.verses[r.ayah], let url = URL(string: ch.url) {
             if chapterKey != key || player.currentItem == nil {
-                player.removeAllItems()
-                queued = [:]
-                timedItems = []
-                player.insert(AVPlayerItem(url: url), after: nil)
+                clearQueue()
+                let item = AVPlayerItem(url: url)
+                watch(item)
+                player.insert(item, after: nil)
                 chapterKey = key
             }
             player.seek(to: CMTime(value: CMTimeValue(span[0]), timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
         } else {
             if continuing { loadChapter(r.surah, rc) }
             chapterKey = nil
-            player.removeAllItems()
-            queued = [:]
-            timedItems = []
-            guard let item = verseItem(r) else { return }
+            clearQueue()
+            guard let item = verseItem(r) else { ended(); return }
             player.insert(item, after: nil)
             if continuing { enqueueNext(after: r) }
         }
         player.play()
         playing = r
         isPlaying = true
+        checkStall()   // a new verse gets the full wait
     }
 
     private func ensurePlayer() -> AVQueuePlayer {
@@ -498,7 +509,68 @@ final class QuranStore: ObservableObject {
         timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             self?.tick(t)
         }
+        // The connection dropped halfway through a file.
+        failObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: nil, queue: .main) { [weak self] n in
+            guard let self, let item = n.object as? AVPlayerItem, self.itemObservers[ObjectIdentifier(item)] != nil else { return }
+            self.itemFailed(item)
+        }
+        stateObserver = p.observe(\.timeControlStatus) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.checkStall() }
+        }
         return p
+    }
+
+    private func clearQueue() {
+        player?.removeAllItems()
+        queued = [:]
+        timedItems = []
+        itemObservers = [:]
+    }
+
+    /// A file that can't be loaded just leaves the queue, with no "ended" notification.
+    private func watch(_ item: AVPlayerItem) {
+        itemObservers[ObjectIdentifier(item)] = item.observe(\.status) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async {
+                guard let self, self.itemObservers[ObjectIdentifier(item)] != nil else { return }
+                self.itemFailed(item)
+            }
+        }
+    }
+
+    private func itemFailed(_ item: AVPlayerItem) {
+        let id = ObjectIdentifier(item)
+        Log.write("quran: audio failed (\(item.error?.localizedDescription ?? "no reason given"))")
+        // The verse queued ahead: let the current one finish first.
+        if chapterKey == nil, let r = queued[id], r != playing {
+            queued[id] = nil
+            timedItems.remove(id)
+            itemObservers[id] = nil
+            player?.remove(item)
+            nextFailed = true
+            return
+        }
+        playbackFailed()
+    }
+
+    /// Playing but waiting for data: fine for a moment, not forever.
+    private func checkStall() {
+        stallWork?.cancel()
+        stallWork = nil
+        guard isPlaying, player?.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.isPlaying, self.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+            Log.write("quran: audio stuck loading, giving up")
+            self.playbackFailed()
+        }
+        stallWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.stallLimit, execute: w)
+    }
+
+    private func playbackFailed() {
+        stop()
+        ActivityCenter.shared.show(.init(symbol: "wifi.exclamationmark", color: .primary,
+                                         title: "Can't play recitation", detail: "Check internet"))
     }
 
     /// The file for one verse: Quran.com's (with word timings) once loaded, else equran.id's.
@@ -510,6 +582,7 @@ final class QuranStore: ObservableObject {
               let url = URL(string: source) else { return nil }
         let item = AVPlayerItem(url: url)
         queued[ObjectIdentifier(item)] = r
+        watch(item)
         if timed != nil { timedItems.insert(ObjectIdentifier(item)) }
         return item
     }
@@ -529,10 +602,11 @@ final class QuranStore: ObservableObject {
         }
         guard queued.removeValue(forKey: ObjectIdentifier(item)) != nil else { return }
         timedItems.remove(ObjectIdentifier(item))
+        itemObservers[ObjectIdentifier(item)] = nil
         // The queue moves on by itself; follow it.
         DispatchQueue.main.async { [weak self] in
             guard let self, let cur = self.player?.currentItem, let r = self.queued[ObjectIdentifier(cur)] else {
-                self?.ended()
+                if self?.nextFailed == true { self?.playbackFailed() } else { self?.ended() }
                 return
             }
             self.playing = r
@@ -543,6 +617,11 @@ final class QuranStore: ObservableObject {
     }
 
     private func ended() {
+        stallWork?.cancel()
+        stallWork = nil
+        itemObservers = [:]
+        nextFailed = false
+        staleRecitation = false
         chapterKey = nil
         queued = [:]
         timedItems = []
@@ -594,14 +673,14 @@ final class QuranStore: ObservableObject {
     /// Another reciter or highlight mode: restart the verse being recited with it.
     func recitationChanged() {
         surahs.keys.forEach { loadTimings($0, Self.reciter); loadChapter($0, Self.reciter) }
-        if let r = playing, isPlaying { play(r, continuing: continuous) }
+        guard let r = playing else { return }
+        if isPlaying { play(r, continuing: continuous) } else { staleRecitation = true }
     }
 
     /// Play / pause the verse `r` (starts it when something else is playing).
     func toggle(_ r: QuranRef, continuing: Bool) {
         if playing == r {
-            if isPlaying { player?.pause() } else { player?.play() }
-            isPlaying.toggle()
+            pauseResume()
         } else {
             play(r, continuing: continuing)
         }
@@ -609,14 +688,15 @@ final class QuranStore: ObservableObject {
 
     /// Pause or resume whatever is being recited.
     func pauseResume() {
-        guard playing != nil else { return }
+        guard let r = playing else { return }
+        if !isPlaying && staleRecitation { play(r, continuing: continuous); return }
         if isPlaying { player?.pause() } else { player?.play() }
         isPlaying.toggle()
     }
 
     func stop() {
         player?.pause()
-        player?.removeAllItems()
+        clearQueue()
         ended()
     }
 }
