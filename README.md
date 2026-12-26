@@ -49,11 +49,34 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
       <img src="docs/images/timer.png" width="170"><br><sub>Timer</sub>
     </td>
   </tr>
+</table>
+
+### Flowing color
+
+<table>
   <tr>
     <td align="center"><img src="docs/images/alerts.gif" width="420"><br><sub>Short alerts</sub></td>
     <td align="center"><img src="docs/images/charging-colors.png" width="420"><br><sub>Charging colors</sub></td>
   </tr>
+  <tr>
+    <td align="center"><img src="docs/images/activity-pills.png" width="420"><br><sub>Music, recitation, calls, timer and recording</sub></td>
+    <td align="center"><img src="docs/images/agent-pills.png" width="420"><br><sub>What the coding agent is doing</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/level-pills.png" width="420"><br><sub>Volume, brightness, and the battery behind the idle island</sub></td>
+    <td align="center"><img src="docs/images/island-slider.png" width="420"><br><sub>The whole island as a slider</sub></td>
+  </tr>
 </table>
+
+<details>
+<summary>Every alert, frame by frame</summary>
+
+<p align="center"><img src="docs/images/charging-frames-light.png" width="860" alt="Battery alerts on a light island"></p>
+<p align="center"><img src="docs/images/charging-frames-dark.png" width="860" alt="Battery alerts on a dark island"></p>
+<p align="center"><img src="docs/images/alert-frames-light.png" width="860" alt="Other alerts on a light island"></p>
+<p align="center"><img src="docs/images/alert-frames-dark.png" width="860" alt="Other alerts on a dark island"></p>
+
+</details>
 
 ## Features
 
