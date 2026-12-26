@@ -53,6 +53,10 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
     <td align="center"><img src="docs/images/alerts.gif" width="420"><br><sub>Short alerts</sub></td>
     <td align="center"><img src="docs/images/charging-colors.png" width="420"><br><sub>Charging colors</sub></td>
   </tr>
+  <tr>
+    <td align="center"><img src="docs/images/activity-pills.png" width="420"><br><sub>Music, recitation, calls, timer and recording</sub></td>
+    <td align="center"><img src="docs/images/agent-pills.png" width="420"><br><sub>What the coding agent is doing</sub></td>
+  </tr>
 </table>
 
 ## Features
@@ -109,8 +113,11 @@ Written in Swift with SwiftUI and AppKit. Free and open source under the MIT Lic
   (Game Mode), and screen unlocked. Each one can be turned off.
 - Color flows through the island with what happens: it fills up when something turns on and
   drains away when it turns off. Volume, brightness, a running timer and the battery (while
-  charging, or when you hover the idle island) show their level the same way. It rests
-  between changes to stay light on the CPU, and follows Reduce Motion.
+  charging, or when you hover the idle island) show their level the same way. Music shows
+  how far the song is, in the color of its artwork, a recitation how far the surah is, and a
+  call drains while you are muted. The coding agent has a color and movement for each kind
+  of work (thinking, reading, editing, running, …). It rests between changes to stay light
+  on the CPU, and follows Reduce Motion.
 - Charging color: theme green, bright green, blue, teal, gold or neutral.
 - Volume and brightness HUD, which can optionally replace the macOS HUD.
   In the open island, click the volume or brightness icon and the whole island becomes
