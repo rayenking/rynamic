@@ -368,6 +368,7 @@ private struct IslandTab: View {
     @AppStorage("nowPlaying") private var nowPlaying = true
     @AppStorage("nowPlayingPill") private var nowPlayingPill = true
     @AppStorage("homeCard") private var homeCard = "auto"
+    @AppStorage(QuranStore.enabledKey) private var quranOn = false
     @AppStorage("quranMode") private var quranMode = "daily"
     @AppStorage("quranReciter") private var quranReciter = "qc7"
     @AppStorage("quranHighlight") private var quranHighlight = "word"
@@ -579,17 +580,19 @@ private struct IslandTab: View {
     }
 
     @ViewBuilder private var media: some View {
-        Section {
-            Picker("Home shows", selection: $homeCard) {
-                Text("Automatic").tag("auto")
-                Text("Now Playing").tag("music")
-                Text("Quran").tag("quran")
+        if quranOn {
+            Section {
+                Picker("Home shows", selection: $homeCard) {
+                    Text("Automatic").tag("auto")
+                    Text("Now Playing").tag("music")
+                    Text("Quran").tag("quran")
+                }
+            } header: {
+                Text("Home")
+            } footer: {
+                Text("Automatic shows music while something plays, otherwise a Quran verse. Tiles shows both; the other layouts switch with the dots under it.")
+                    .footnote()
             }
-        } header: {
-            Text("Home")
-        } footer: {
-            Text("Automatic shows music while something plays, otherwise a Quran verse. Tiles shows both; the other layouts switch with the dots under it.")
-                .footnote()
         }
         Section("Music") {
             Toggle("Now Playing", isOn: $nowPlaying)
@@ -602,6 +605,17 @@ private struct IslandTab: View {
     }
 
     @ViewBuilder private var quran: some View {
+        Section {
+            Toggle("Show the Quran", isOn: $quranOn)
+                .onChange(of: quranOn) { _, _ in QuranStore.shared.enabledChanged() }
+        } footer: {
+            Text("A verse on Home, a reader and recitations. While this is off nothing is downloaded; bookmarks and your reading position are kept.")
+                .footnote()
+        }
+        if quranOn { quranOptions }
+    }
+
+    @ViewBuilder private var quranOptions: some View {
         Section {
             Picker("New verse", selection: $quranMode) {
                 Text("Every day").tag("daily")

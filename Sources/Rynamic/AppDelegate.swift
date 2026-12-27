@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "nowPlaying": true,
             "nowPlayingPill": true,
             "homeCard": "auto",
+            QuranStore.enabledKey: false,
             "quranMode": "daily",
             "quranReciter": "qc7",
             "quranHighlight": "word",

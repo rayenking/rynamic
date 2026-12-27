@@ -33,6 +33,7 @@ struct OpenSample: View {
     private var fg: Color { ink.fg }
     private var bg: Color { ink.bg }
     private let tabs = TabInfo.all
+    @AppStorage(QuranStore.enabledKey) private var quranOn = false
 
     var body: some View {
         Group {
@@ -100,15 +101,18 @@ struct OpenSample: View {
                 }
             }
             HStack(spacing: 8) {
-                Tile(fill: Color(hex: "#4F7A42"), ink: .white) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Image(systemName: "book").font(.system(size: 14, weight: .semibold))
-                        Spacer(minLength: 0)
-                        Text("Ar-Rahman 13").font(.system(size: 13, weight: .semibold))
+                let level: CGFloat? = quranOn ? one : nil
+                if quranOn {
+                    Tile(fill: Color(hex: "#4F7A42"), ink: .white) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Image(systemName: "book").font(.system(size: 14, weight: .semibold))
+                            Spacer(minLength: 0)
+                            Text("Ar-Rahman 13").font(.system(size: 13, weight: .semibold))
+                        }
                     }
                 }
-                LevelTile(value: 0.6, symbol: "speaker.wave.2.fill", label: "Volume", tint: ActivityCenter.HUD.tint(.volume, bg: bg), fg: fg, width: one)
-                LevelTile(value: 0.75, symbol: "sun.max.fill", label: "Brightness", tint: ActivityCenter.HUD.tint(.brightness, bg: bg), fg: fg, width: one)
+                LevelTile(value: 0.6, symbol: "speaker.wave.2.fill", label: "Volume", tint: ActivityCenter.HUD.tint(.volume, bg: bg), fg: fg, width: level)
+                LevelTile(value: 0.75, symbol: "sun.max.fill", label: "Brightness", tint: ActivityCenter.HUD.tint(.brightness, bg: bg), fg: fg, width: level)
             }
             TileDock(tabs: tabs, selected: .home, fg: fg, bg: bg) { _ in }.padding(.top, 2)
         }

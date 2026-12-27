@@ -277,6 +277,7 @@ private struct TilesHome: View {
     @ObservedObject private var calendar = CalendarStore.shared
     @AppStorage("headerControls") private var showControls = true
     @AppStorage("homeCalendar") private var showCalendar = true
+    @AppStorage(QuranStore.enabledKey) private var quranOn = false
     @AppStorage(ChargeColor.key) private var chargeColor = ChargeColor.standard.rawValue
     @State private var volume = 0.0
     @State private var muted = false
@@ -298,16 +299,20 @@ private struct TilesHome: View {
                 if center.timerActive { timer } else if let p = battery.percent { power(p) } else { clock }
                 event
             }
-            HStack(spacing: gap) {
-                verse
-                if showControls {
-                    LevelTile(value: muted ? 0 : volume, symbol: muted || volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", label: "Volume",
-                              tint: ActivityCenter.HUD.tint(.volume, bg: bg), fg: fg, width: one,
-                              set: { v in volume = v; muted = false; touched = Date(); hud.userSetVolume(Float(v)) },
-                              tapIcon: { hud.userToggleMute(); muted = hud.isMuted() })
-                    if let b = brightness {
-                        LevelTile(value: b, symbol: "sun.max.fill", label: "Brightness", tint: ActivityCenter.HUD.tint(.brightness, bg: bg), fg: fg, width: one,
-                                  set: { v in brightness = v; touched = Date(); hud.userSetBrightness(Float(v)) })
+            // Without the verse the levels share the whole row.
+            let level: CGFloat? = quranOn ? one : nil
+            if quranOn || showControls {
+                HStack(spacing: gap) {
+                    if quranOn { verse }
+                    if showControls {
+                        LevelTile(value: muted ? 0 : volume, symbol: muted || volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", label: "Volume",
+                                  tint: ActivityCenter.HUD.tint(.volume, bg: bg), fg: fg, width: level,
+                                  set: { v in volume = v; muted = false; touched = Date(); hud.userSetVolume(Float(v)) },
+                                  tapIcon: { hud.userToggleMute(); muted = hud.isMuted() })
+                        if let b = brightness {
+                            LevelTile(value: b, symbol: "sun.max.fill", label: "Brightness", tint: ActivityCenter.HUD.tint(.brightness, bg: bg), fg: fg, width: level,
+                                      set: { v in brightness = v; touched = Date(); hud.userSetBrightness(Float(v)) })
+                        }
                     }
                 }
             }
@@ -443,13 +448,14 @@ struct HomeView: View {
     @Environment(\.islandLook) private var look
     @ObservedObject private var np = NowPlaying.shared
     @ObservedObject private var center = ActivityCenter.shared
+    @AppStorage(QuranStore.enabledKey) private var quranOn = false
     @State private var reading: QuranRef?
 
     var body: some View {
         Group {
             if look == .classic {
                 paged
-            } else if let r = reading {
+            } else if quranOn, let r = reading {
                 QuranReader(fg: fg, start: r) { withAnimation(NotchView.morph) { reading = nil } }
                     .transition(NotchView.tabTransition)
             } else if look == .tiles {
@@ -480,10 +486,13 @@ struct HomeView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
-                if look == .flow && center.timerActive { dot(.timer, on: page, help: "Timer") }
-                dot(.music, on: page, help: "Now Playing")
-                dot(.quran, on: page, help: "Quran")
+            let timer = look == .flow && center.timerActive
+            if timer || quranOn {
+                HStack(spacing: 6) {
+                    if timer { dot(.timer, on: page, help: "Timer") }
+                    dot(.music, on: page, help: "Now Playing")
+                    if quranOn { dot(.quran, on: page, help: "Quran") }
+                }
             }
         }
         .padding(.vertical, look == .classic ? 4 : 0)

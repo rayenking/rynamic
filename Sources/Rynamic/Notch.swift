@@ -46,8 +46,9 @@ final class NotchModel: ObservableObject {
     /// Home shows one of these ("homeCard": music while something plays, otherwise the verse).
     var shownHomePage: HomePage {
         let timer = ActivityCenter.shared.timerActive && IslandLook.current != .classic
-        if let p = homePage, p != .timer || timer { return p }
+        if let p = homePage, p != .timer || timer, p != .quran || QuranStore.isOn { return p }
         if timer { return .timer }
+        guard QuranStore.isOn else { return .music }
         switch UserDefaults.standard.string(forKey: "homeCard") {
         case "music": return .music
         case "quran": return .quran

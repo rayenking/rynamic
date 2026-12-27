@@ -39,6 +39,9 @@ struct QuranRef: Equatable, Hashable {
 
 final class QuranStore: ObservableObject {
     static let shared = QuranStore()
+    static let enabledKey = "quranEnabled"
+    /// Off until turned on in Settings: nothing about the Quran is shown and nothing is downloaded.
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
     /// Verses per surah (6236 in all), so a verse can be picked before anything is downloaded.
     static let counts = [7, 286, 200, 176, 120, 165, 206, 75, 129, 109, 123, 111, 43, 52, 99, 128, 111, 110, 98, 135,
@@ -225,7 +228,7 @@ final class QuranStore: ObservableObject {
 
     /// A new day: pick the verse for it (once; stays the same for the rest of the day).
     func refreshPick() {
-        guard !DemoMode.isOn else { return }
+        guard Self.isOn, !DemoMode.isOn else { return }
         let d = UserDefaults.standard
         var index = d.object(forKey: "quranPick") as? Int ?? -1
         if index < 0 || d.integer(forKey: "quranPickDay") != today {
@@ -248,6 +251,11 @@ final class QuranStore: ObservableObject {
         d.set(index, forKey: "quranPick")
         d.set(today, forKey: "quranPickDay")
         setPick(index)
+    }
+
+    /// Turned on or off in Settings.
+    func enabledChanged() {
+        if Self.isOn { refreshPick() } else { stop() }
     }
 
     /// The mode changed in Settings: pick again under the new rule.

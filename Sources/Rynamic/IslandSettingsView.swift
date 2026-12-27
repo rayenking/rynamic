@@ -54,6 +54,7 @@ struct IslandSettingsView: View {
     @AppStorage("nowPlaying") private var nowPlaying = true
     @AppStorage("nowPlayingPill") private var nowPlayingPill = true
     @AppStorage("homeCard") private var homeCard = "auto"
+    @AppStorage(QuranStore.enabledKey) private var quranOn = false
     @AppStorage("hudEnabled") private var hudEnabled = true
     @AppStorage("hudReplaceSystem") private var hudReplaceSystem = false
     @AppStorage("hoverExpand") private var hoverExpand = false
@@ -144,8 +145,12 @@ struct IslandSettingsView: View {
                             .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
                     }
                     card("Home") {
-                        line("Shows") {
-                            Segments(fg: fg, selection: $homeCard, options: [("Auto", "auto"), ("Music", "music"), ("Quran", "quran")])
+                        line("Quran") { Switch(fg: fg, bg: bg, isOn: $quranOn) }
+                            .onChange(of: quranOn) { _, _ in QuranStore.shared.enabledChanged() }
+                        if quranOn {
+                            line("Shows") {
+                                Segments(fg: fg, selection: $homeCard, options: [("Auto", "auto"), ("Music", "music"), ("Quran", "quran")])
+                            }
                         }
                         line("Now Playing") { Switch(fg: fg, bg: bg, isOn: $nowPlaying) }
                         line("Music in idle island") { Switch(fg: fg, bg: bg, isOn: $nowPlayingPill) }
