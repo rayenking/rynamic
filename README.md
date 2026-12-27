@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/hero.png" width="900" alt="Rynamic, a Dynamic Island for your Mac"></p>
 
 <p align="center">
-  <a href="#build-and-install"><b>Install</b></a> &nbsp;&nbsp;
+  <a href="#install"><b>Install</b></a> &nbsp;&nbsp;
   <a href="#features"><b>Features</b></a> &nbsp;&nbsp;
   <a href="docs/demo.mp4"><b>Watch the video</b></a> &nbsp;&nbsp;
   <a href="#app-bridge"><b>App bridge</b></a>
@@ -34,7 +34,7 @@ same features.
 
 ### Everything at a glance
 
-Tiles puts the song, a timer or the battery, your next event, a Quran verse, volume and
+Tiles puts the song, a timer or the battery, your next event, a Quran verse (off by default), volume and
 brightness on one page. Drag a level tile up or down to set it.
 
 <br clear="all">
@@ -142,10 +142,10 @@ See what OpenCode or Claude Code is reading, editing or running, and answer when
   island: idle, with music, charging, with the volume, and open.
 
 **Tabs**
-- **Home**: Now Playing and a Quran verse. Tiles shows them together with your next event
-  and the levels; the other layouts switch with the dots, or show music while something
-  plays and the Quran otherwise.
-- **Quran** (on Home): a verse of the day (every day, random or in order), and a reader
+- **Home**: Now Playing, and a Quran verse if you turn it on. Tiles shows them together with
+  your next event and the levels; the other layouts switch with the dots, or show music
+  while something plays and the Quran otherwise.
+- **Quran** (on Home, off until you turn it on in Settings → Quran): a verse of the day (every day, random or in order), and a reader
   with surah search (by name, number or meaning, typos allowed), bookmarks and
   "Continue reading". Recitation from 16 reciters, played as one file per surah so
   verses read together aren't cut. The word being read is highlighted (word by word or
@@ -276,10 +276,18 @@ Reply themselves, so none of this applies to them.
   Settings → Code) or [Claude Code](https://claude.com/product/claude-code), installed and
   signed in once in the terminal
 
-Rynamic is not notarized, so there is no prebuilt download yet: build it from source as
-shown below.
+## Install
 
-## Build and install
+Download `Rynamic.zip` from the [latest release](https://github.com/rayenking/rynamic/releases/latest),
+unzip it and move `Rynamic.app` to Applications. It runs on Apple Silicon and Intel.
+
+Rynamic is not notarized by Apple, so macOS blocks it the first time. Open it once, then go to
+**System Settings → Privacy & Security** and press **Open Anyway**. If macOS asks for the
+permissions below again after an update, remove Rynamic from the list and add it back.
+
+You can also build it yourself:
+
+## Build from source
 
 ```sh
 ./build.sh           # builds build/Rynamic.app
@@ -309,6 +317,20 @@ openssl pkcs12 -export -inkey key.pem -in cert.pem -out id.p12 -passout pass:ryn
 security import id.p12 -k ~/Library/Keychains/login.keychain-db -P rynamic -T /usr/bin/codesign
 rm key.pem id.p12 cert.cnf
 ```
+
+### Publishing a release
+
+Push a tag and GitHub Actions builds the app, zips it and publishes the release:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+To sign releases with your own certificate (so permissions survive updates), add two
+repository secrets: `SIGNING_P12`, the `.p12` file in base64, and `SIGNING_PASSWORD`, its
+password. The certificate has to be named `Rynamic Local Signing`. Without them releases are
+signed ad hoc.
 
 ## Permissions
 

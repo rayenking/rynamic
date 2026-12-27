@@ -1,17 +1,23 @@
 #!/bin/zsh
 # Build Rynamic.app (release) ke ./build/Rynamic.app
+# VERSION=1.2.3 BUILD=45 -> nomor versi; UNIVERSAL=1 -> Apple Silicon + Intel (dipakai saat rilis)
 set -e
 cd "$(dirname "$0")"
-swift build -c release --product Rynamic
-swift build -c release --product MediaRemoteAdapter
+VERSION="${VERSION:-0.1.0}"
+BUILD="${BUILD:-1}"
+FLAGS=(-c release)
+[[ -n "$UNIVERSAL" ]] && FLAGS+=(--arch arm64 --arch x86_64)
+swift build "${FLAGS[@]}" --product Rynamic
+swift build "${FLAGS[@]}" --product MediaRemoteAdapter
+BIN="$(swift build "${FLAGS[@]}" --show-bin-path)"
 APP=build/Rynamic.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-cp .build/release/Rynamic "$APP/Contents/MacOS/Rynamic"
+cp "$BIN/Rynamic" "$APP/Contents/MacOS/Rynamic"
 # Now playing: dylib + script perl (lihat Vendor/MediaRemoteAdapter, BSD-3).
 mkdir -p "$APP/Contents/Frameworks"
-cp .build/release/libMediaRemoteAdapter.dylib "$APP/Contents/Frameworks/"
+cp "$BIN/libMediaRemoteAdapter.dylib" "$APP/Contents/Frameworks/"
 cp Resources/mediaremote-run.pl "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -22,8 +28,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleExecutable</key><string>Rynamic</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>

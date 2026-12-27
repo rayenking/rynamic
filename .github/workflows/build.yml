@@ -1,0 +1,92 @@
+# Every push and pull request: check that Rynamic builds.
+# A tag like v1.2.3: build it for Apple Silicon and Intel and publish a GitHub release.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["docs/**", "**.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tags must look like v1.2.3"; exit 1; }
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0" >> "$GITHUB_ENV"
+          fi
+
+      # Optional: with the same certificate in every release, macOS keeps the permissions
+      # people gave Rynamic when they update. Without the secrets the app is signed ad hoc.
+      - name: Signing certificate
+        if: github.ref_type == 'tag'
+        env:
+          CERT: ${{ secrets.SIGNING_P12 }}
+          CERT_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [[ -z "$CERT" ]]; then echo "::warning::No SIGNING_P12 secret, signing ad hoc"; exit 0; fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          pass="$(uuidgen)"
+          printf '%s' "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+
+      - name: Build
+        run: UNIVERSAL=1 BUILD="$GITHUB_RUN_NUMBER" ./build.sh
+
+      - name: Check and zip
+        run: |
+          app=build/Rynamic.app
+          codesign --verify --deep --strict "$app"
+          for f in "$app/Contents/MacOS/Rynamic" "$app/Contents/Frameworks/libMediaRemoteAdapter.dylib"; do
+            [[ "$(lipo -archs "$f")" == *x86_64* && "$(lipo -archs "$f")" == *arm64* ]] || { echo "::error::$f is not universal"; exit 1; }
+          done
+          mkdir dist
+          ditto -c -k --keepParent "$app" dist/Rynamic.zip
+          cd dist && shasum -a 256 Rynamic.zip | tee Rynamic.zip.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Rynamic
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Rynamic
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Rynamic ${GITHUB_REF_NAME#v}" --generate-notes
