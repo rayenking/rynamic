@@ -200,6 +200,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let colorItem = menu.addItem(withTitle: "Color", action: nil, keyEquivalent: "")
         menu.setSubmenu(colorMenu, for: colorItem)
 
+        let profiles = Profiles.shared, profileMenu = NSMenu()
+        for p in profiles.list {
+            let on = p.id == profiles.activeID
+            let item = profileMenu.addItem(withTitle: on && profiles.edited ? "\(p.name) (edited)" : p.name,
+                                           action: #selector(useProfile(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = p.id
+            item.state = on ? .on : .off
+        }
+        if !profiles.list.isEmpty { profileMenu.addItem(.separator()) }
+        profileMenu.addItem(withTitle: "Save as new profile", action: #selector(saveProfile), keyEquivalent: "").target = self
+        let profileItem = menu.addItem(withTitle: "Profile", action: nil, keyEquivalent: "")
+        menu.setSubmenu(profileMenu, for: profileItem)
+
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Rynamic", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         return menu
@@ -212,6 +226,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
     }
+
+    @objc private func useProfile(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { Profiles.shared.use(id) }
+    }
+
+    @objc private func saveProfile() { Profiles.shared.save(name: "") }
 
     @objc private func setColorMode(_ sender: NSMenuItem) {
         UserDefaults.standard.set(sender.representedObject as? String, forKey: IslandColors.modeKey)

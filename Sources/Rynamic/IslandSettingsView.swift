@@ -7,6 +7,8 @@ struct IslandSettingsView: View {
     let bg: Color
     let openFull: () -> Void
 
+    @Environment(\.colorScheme) private var scheme
+    private var dark: Bool { scheme == .dark }
     @AppStorage("islandStyle") private var islandStyle = "notch"
     @AppStorage(IslandLook.key) private var lookID = IslandLook.standard.rawValue
     @Environment(\.islandLook) private var look
@@ -68,6 +70,7 @@ struct IslandSettingsView: View {
     @AppStorage("headerControls") private var headerControls = true
     @ObservedObject private var ocSetup = OpenCodeSetup.shared
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var profiles = Profiles.shared
     @AppStorage(Updater.autoKey) private var updateCheck = true
 
     private static let presets = ["#1C1C1E", "#F5F5F7", "#5E5CE6", "#0A84FF", "#30D158", "#FF9F0A", "#FF375F"]
@@ -101,6 +104,7 @@ struct IslandSettingsView: View {
     @ViewBuilder private var pageContent: some View {
         switch page {
             case "style":
+                    card("Profile") { profileRow }
                     card("Appearance") {
                         line("Layout") {
                             Segments(fg: fg, selection: $lookID, options: IslandLook.allCases.map { ($0.title, $0.rawValue) })
@@ -307,6 +311,48 @@ struct IslandSettingsView: View {
             default:
                 EmptyView()
         }
+    }
+
+    // MARK: - Profiles
+
+    /// Switch between saved profiles; the plus saves the current setup (rename it in All settings).
+    private var profileRow: some View {
+        HStack(spacing: 6) {
+            if profiles.list.isEmpty {
+                Text("Save this setup to switch back to it later").font(.system(size: 11)).foregroundStyle(fg.opacity(0.6))
+                Spacer(minLength: 0)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(profiles.list) { p in
+                            let on = p.id == profiles.activeID
+                            Button { profiles.use(p.id) } label: {
+                                HStack(spacing: 5) {
+                                    Circle().fill(ProfileSample(values: p.values, dark: dark).bg).frame(width: 12, height: 12)
+                                        .overlay(Circle().strokeBorder(fg.opacity(0.35), lineWidth: 1))
+                                    Text(on && profiles.edited ? "\(p.name) (edited)" : p.name)
+                                        .font(.system(size: 11, weight: on ? .semibold : .regular))
+                                        .foregroundStyle(fg.opacity(on ? 1 : 0.7))
+                                }
+                                .padding(.leading, 6).padding(.trailing, 9).padding(.vertical, 4)
+                                .background(Capsule().fill(fg.opacity(on ? 0.18 : 0.07)))
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            if profiles.before != nil {
+                roundButton("arrow.uturn.backward") { profiles.undo() }.help("Back to the setup before").accessibilityLabel("Undo")
+            }
+            if profiles.edited, let id = profiles.activeID {
+                roundButton("checkmark") { profiles.update(id) }.help("Save the changes to this profile").accessibilityLabel("Save changes")
+            }
+            roundButton("plus") { profiles.save(name: "") }.help("Save this setup as a new profile").accessibilityLabel("New profile")
+        }
+        .frame(minHeight: 24)
     }
 
     // MARK: - Colors

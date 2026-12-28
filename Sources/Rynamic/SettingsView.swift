@@ -3,7 +3,7 @@ import ServiceManagement
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, look, alerts, media, quran, notifications, code, apps, about
+    case general, look, profiles, alerts, media, quran, notifications, code, apps, about
     var id: String { rawValue }
 
     var title: String { self == .media ? "Music and calls" : rawValue.capitalized }
@@ -12,6 +12,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "gearshape"
         case .look: return "paintpalette"
+        case .profiles: return "square.on.square"
         case .alerts: return "bolt"
         case .media: return "music.note"
         case .quran: return "book"
@@ -23,7 +24,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 
     /// Pages whose settings change how the island looks show it on top.
-    var hasPreview: Bool { self == .look || self == .alerts || self == .media }
+    var hasPreview: Bool { self == .look || self == .profiles || self == .alerts || self == .media }
 }
 
 struct SettingsView: View {
@@ -53,6 +54,7 @@ struct SettingsView: View {
         .onChange(of: page) { _, p in
             switch p {
             case .look: preview = .open
+            case .profiles: preview = .idle
             case .alerts: preview = .charging
             case .media: preview = .music
             default: break
@@ -91,6 +93,7 @@ struct SettingsView: View {
         switch page {
         case .notifications: NotificationsTab(onTest: onTest)
         case .apps: AppsTab()
+        case .profiles: ProfilesTab()
         case .about: AboutTab()
         default: IslandTab(page: page, preview: $preview, onAccessGranted: onAccessGranted).id(page)
         }

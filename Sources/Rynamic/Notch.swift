@@ -675,6 +675,8 @@ struct NotchView: View {
         .animation(.easeInOut(duration: 0.25), value: bg)
         .onChange(of: colorMode) { _, m in
             // Santoryu brings its own code colors; leaving it goes back to the default.
+            // A profile that was just applied has already set both.
+            if Profiles.shared.keepsCodeTheme(mode: m) { return }
             let d = UserDefaults.standard
             if IslandColors.isSantoryu(m) { d.set(m, forKey: "codeTheme") }
             else if IslandColors.isSantoryu(d.string(forKey: "codeTheme") ?? "") { d.set("rynamic", forKey: "codeTheme") }

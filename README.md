@@ -139,6 +139,10 @@ See what OpenCode or Claude Code is reading, editing or running, and answer when
   when the cursor reaches the top. Open on hover and haptic feedback (optional).
 - Two-finger swipe over the idle island sets the volume: up or right for louder, down or
   left for quieter (optional, with a reverse switch).
+- **Profiles**: save the whole setup (layout, colors, charging color, size, what the idle
+  island shows, tabs, live activities) under a name and switch in **Settings → Profiles**,
+  the gear tab or the right-click menu. Permissions, system banners, the system HUD and the
+  coding agent stay as they are.
 - Settings open in the island itself (gear tab) or in a window with a live preview of the
   island: idle, with music, charging, with the volume, and open.
 
