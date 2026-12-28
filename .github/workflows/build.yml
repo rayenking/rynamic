@@ -85,7 +85,12 @@ jobs:
       # update doesn't start.
       - name: Try an update
         if: github.ref_type != 'tag'
-        run: ./scripts/test-update.sh build/Rynamic.app
+        run: SHOTS=scripts/shots.sh ./scripts/test-update.sh build/Rynamic.app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots
+          path: shots/
 
   release:
     if: github.ref_type == 'tag'

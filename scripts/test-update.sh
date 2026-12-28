@@ -77,6 +77,7 @@ until_true 20 running || fail "Rynamic didn't open"
 sleep 4
 tell update:check
 until_true 30 '[[ "$(grep -c "update: $newest is out" "$log")" == 2 ]]' || fail "the newest release was not found"
+source "$SHOTS"
 tell timer:600
 tell update:install
 until_true 60 'grep -q "update: ready, waiting" "$log"' || fail "it didn't wait for the timer"
