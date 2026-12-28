@@ -3,6 +3,7 @@
 <p align="center">
   <a href="#install"><b>Install</b></a> &nbsp;&nbsp;
   <a href="#features"><b>Features</b></a> &nbsp;&nbsp;
+  <a href="https://itsryns.cyou/rynamic#try"><b>Try it in your browser</b></a> &nbsp;&nbsp;
   <a href="docs/demo.mp4"><b>Watch the video</b></a> &nbsp;&nbsp;
   <a href="#app-bridge"><b>App bridge</b></a>
 </p>
