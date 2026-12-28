@@ -44,6 +44,9 @@ final class NotificationWatcher {
     private var timer: DispatchSourceTimer?
     private var fileSources: [DispatchSourceFileSystemObject] = []
     private var hasDeliveredDate = false
+    /// The starting point has been read; until then nothing counts as new.
+    private var ready = false
+    private var saidNotReady = false
     private let queue = DispatchQueue(label: "rynamic.watcher", qos: .utility)
     private(set) var path: String?
 
@@ -68,18 +71,11 @@ final class NotificationWatcher {
             Log.write("watcher start FAILED: db unreadable (Full Disk Access?) candidates=\(Self.candidatePaths())")
             return false
         }
-        var handle: OpaquePointer?
-        let uri = "file:\(p)?mode=ro"
-        guard sqlite3_open_v2(uri, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else {
-            sqlite3_close(handle)
-            return false
-        }
-        db = handle
         path = p
-        lastID = queryMaxID()
-        hasDeliveredDate = columns("record").contains("delivered_date")
-        Log.write("watcher start ok path=\(p) lastID=\(lastID) record.columns=\(columns("record"))")
-        queue.async { [weak self] in self?.watchFiles() }
+        queue.async { [weak self] in
+            self?.prepare()
+            self?.watchFiles()
+        }
 
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 1.0, leeway: .milliseconds(300))
@@ -92,13 +88,44 @@ final class NotificationWatcher {
     func stop() {
         timer?.cancel()
         timer = nil
-        fileSources.forEach { $0.cancel() }
-        fileSources = []
-        if let db { sqlite3_close(db) }
-        db = nil
+        queue.sync {
+            fileSources.forEach { $0.cancel() }
+            fileSources = []
+            close()
+        }
     }
 
     // MARK: - Internal
+
+    /// Opens the database and reads where to start. Rynamic restarts usernoted when it launches,
+    /// so this can fail for a moment; `poll` tries again until it works. Going on without a
+    /// starting point would show old notifications as new. Called on `queue`.
+    private func prepare() {
+        guard let path else { return }
+        close()
+        var handle: OpaquePointer?
+        let opened = sqlite3_open_v2("file:\(path)?mode=ro", &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
+        db = handle
+        sqlite3_busy_timeout(db, 250)
+        let columns = opened == SQLITE_OK ? columns("record") : []
+        guard !columns.isEmpty, let newest = queryMaxID() else {
+            if !saidNotReady { Log.write("watcher: database not ready (\(String(cString: sqlite3_errmsg(db)))), trying again") }
+            saidNotReady = true
+            close()
+            return
+        }
+        lastID = newest
+        hasDeliveredDate = columns.contains("delivered_date")
+        ready = true
+        saidNotReady = false
+        Log.write("watcher start ok path=\(path) lastID=\(lastID) record.columns=\(columns)")
+    }
+
+    private func close() {
+        ready = false
+        sqlite3_close(db)
+        db = nil
+    }
 
     private func walStamp() -> TimeInterval {
         guard let path else { return 0 }
@@ -130,7 +157,7 @@ final class NotificationWatcher {
                 }
                 self.poll()
             }
-            src.setCancelHandler { close(fd) }
+            src.setCancelHandler { Darwin.close(fd) }
             src.resume()
             fileSources.append(src)
         }
@@ -148,6 +175,7 @@ final class NotificationWatcher {
     }
 
     private func poll() {
+        guard ready else { return prepare() }
         // Cheap: check the file mtime first, query only if it changed.
         let stamp = walStamp()
         guard stamp != lastWalStamp else { return }
@@ -158,11 +186,11 @@ final class NotificationWatcher {
         DispatchQueue.main.async { [weak self] in self?.onNew?(items) }
     }
 
-    private func queryMaxID() -> Int64 {
+    private func queryMaxID() -> Int64? {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_prepare_v2(db, "SELECT IFNULL(MAX(rec_id),0) FROM record", -1, &stmt, nil) == SQLITE_OK,
-              sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
+              sqlite3_step(stmt) == SQLITE_ROW else { return nil }
         return sqlite3_column_int64(stmt, 0)
     }
 
@@ -174,7 +202,10 @@ final class NotificationWatcher {
         """
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            lastWalStamp = 0   // busy: look again on the next poll
+            return []
+        }
         sqlite3_bind_int64(stmt, 1, lastID)
 
         var out: [NotifItem] = []
