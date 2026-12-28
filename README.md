@@ -278,8 +278,9 @@ Reply themselves, so none of this applies to them.
 
 ## Install
 
-Download `Rynamic.zip` from the [latest release](https://github.com/rayenking/rynamic/releases/latest),
-unzip it and move `Rynamic.app` to Applications. It runs on Apple Silicon and Intel.
+Download `Rynamic.dmg` from the [latest release](https://github.com/rayenking/rynamic/releases/latest),
+open it and drag Rynamic to Applications. It runs on Apple Silicon and Intel. The same app is
+also there as `Rynamic.zip`.
 
 Rynamic is not notarized by Apple, so macOS blocks it the first time. Open it once, then go to
 **System Settings → Privacy & Security** and press **Open Anyway**. If macOS asks for the
@@ -320,7 +321,7 @@ rm key.pem id.p12 cert.cnf
 
 ### Publishing a release
 
-Push a tag and GitHub Actions builds the app, zips it and publishes the release:
+Push a tag and GitHub Actions builds the app, packs it as a DMG and a zip and publishes the release:
 
 ```sh
 git tag v0.2.0

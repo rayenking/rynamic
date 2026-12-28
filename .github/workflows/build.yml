@@ -57,7 +57,7 @@ jobs:
       - name: Build
         run: UNIVERSAL=1 BUILD="$GITHUB_RUN_NUMBER" ./build.sh
 
-      - name: Check and zip
+      - name: Check and package
         run: |
           app=build/Rynamic.app
           codesign --verify --deep --strict "$app"
@@ -66,7 +66,9 @@ jobs:
           done
           mkdir dist
           ditto -c -k --keepParent "$app" dist/Rynamic.zip
-          cd dist && shasum -a 256 Rynamic.zip | tee Rynamic.zip.sha256
+          ./scripts/dmg.sh "$app" dist/Rynamic.dmg
+          cd dist
+          for f in Rynamic.dmg Rynamic.zip; do shasum -a 256 "$f" | tee "$f.sha256"; done
 
       - uses: actions/upload-artifact@v7
         with:
