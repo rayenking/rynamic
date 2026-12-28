@@ -57,9 +57,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "logoSize": 10.0,
             IslandLook.key: IslandLook.standard.rawValue,
             CodeLook.key: CodeLook.standard.rawValue,
+            Updater.autoKey: true,
         ])
         notch = NotchController()
         notch.model.onOpenSettings = { [weak self] in self?.openSettings() }
+        Updater.shared.announce = { [weak self] in self?.notch.model.say($0, $1, isUpdate: $2) }
+        if !DemoMode.isOn { Updater.shared.start() }
         DemoMode.start(model: notch.model)
         ActivityCenter.shared.start()
         OpenCodeClient.shared.onAttention = { [weak self] in self?.notch.model.showCode() }
@@ -152,6 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (a way back in when the island is hidden).
     func applicationWillTerminate(_ notification: Notification) {
         bannerReader.stop()   // restore hidden banner windows
+        // A normal quit right after an update is not a crash (see UpdateInstaller.finish).
+        if UserDefaults.standard.string(forKey: UpdateInstaller.pendingKey) == Updater.current { Updater.shared.clearPending() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -163,6 +168,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
+        if let new = Updater.shared.available {
+            menu.addItem(withTitle: "Update to \(new.version)", action: #selector(update), keyEquivalent: "").target = self
+        } else {
+            menu.addItem(withTitle: "Check for updates", action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: "Send test notification", action: #selector(sendTest), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Restart Notification Center", action: #selector(restartNC), keyEquivalent: "").target = self
 
@@ -233,6 +243,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func checkForUpdates() { Updater.shared.check(asked: true, tell: true) }
+
+    @objc private func update() {
+        Updater.shared.install()
+        notch.model.showUpdate()
     }
 
     @objc func sendTest() {

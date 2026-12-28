@@ -67,6 +67,8 @@ struct IslandSettingsView: View {
     @AppStorage("tabMenu") private var tabMenu = true
     @AppStorage("headerControls") private var headerControls = true
     @ObservedObject private var ocSetup = OpenCodeSetup.shared
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage(Updater.autoKey) private var updateCheck = true
 
     private static let presets = ["#1C1C1E", "#F5F5F7", "#5E5CE6", "#0A84FF", "#30D158", "#FF9F0A", "#FF375F"]
 
@@ -284,6 +286,17 @@ struct IslandSettingsView: View {
                     card("Behavior") {
                         line("Open on hover") { Switch(fg: fg, bg: bg, isOn: $hoverExpand) }
                         line("Haptic feedback") { Switch(fg: fg, bg: bg, isOn: $hapticFeedback) }
+                    }
+                    card("Updates") {
+                        line("Check once a day") { Switch(fg: fg, bg: bg, isOn: $updateCheck) }
+                            .disabled(!Updater.isRelease).opacity(Updater.isRelease ? 1 : 0.4)
+                        HStack(spacing: 8) {
+                            Text(updater.status).font(.system(size: 10.5)).foregroundStyle(fg.opacity(0.7))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            UpdatePill(title: updater.buttonTitle, fg: fg, filled: updater.available != nil) { updater.press() }
+                                .disabled(!updater.pressable).opacity(updater.pressable ? 1 : 0.4)
+                        }
                     }
                     card("Tools") {
                         line("Screenshot") {

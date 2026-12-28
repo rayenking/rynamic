@@ -210,6 +210,28 @@ final class NotchModel: ObservableObject {
         if mode == .idle || mode == .compact || mode == .history { showNext() }
     }
 
+    /// A word from Rynamic itself: shown like a notification, but not kept in the history.
+    func say(_ title: String, _ body: String, isUpdate: Bool) {
+        guard !blockNotifs else { return }
+        let n = NotifItem(id: Int64(Date().timeIntervalSince1970 * 1000), bundleID: UpdateInstaller.bundleID, appName: "Rynamic",
+                          icon: NSApp.applicationIconImage, title: title, subtitle: "", body: body, own: isUpdate ? .update : .info)
+        if mode == .history {
+            if !isUpdate { showPeek(n) }   // a new version already has its row there
+            return
+        }
+        queue.append(n)
+        if mode == .idle || mode == .compact { showNext() }
+    }
+
+    /// Open the island where the update's progress shows (above any tab).
+    func showUpdate() {
+        resetReply()
+        queue.removeAll { $0.own != nil }
+        tab = IslandPage.home.isShown ? .home : .settings
+        mode = .history
+        scheduleHide()
+    }
+
     func showPeek(_ n: NotifItem) {
         peekWork?.cancel()
         withAnimation(NotchView.morph) { peek = n }
@@ -230,7 +252,7 @@ final class NotchModel: ObservableObject {
         resetReply()
         // Done in the island -> also close its hidden native banner
         // (Persistent banners never go away by themselves).
-        if let c = current, c.bridge == nil, UserDefaults.standard.bool(forKey: BannerReader.hideKey) {
+        if let c = current, c.bridge == nil, c.own == nil, UserDefaults.standard.bool(forKey: BannerReader.hideKey) {
             BannerActions.close(c)
         }
         if queue.isEmpty {
@@ -346,6 +368,7 @@ final class NotchModel: ObservableObject {
     }
 
     func open(_ item: NotifItem) {
+        guard item.own == nil else { return }   // has its own buttons
         if let ref = item.bridge {
             let bundle = item.bundleID
             AppBridge.shared.perform("open", ref) { ok, _ in
@@ -366,7 +389,7 @@ final class NotchModel: ObservableObject {
             if let ref = c.bridge {
                 AppBridge.shared.perform("dismiss", ref)
                 history.removeAll { $0.id == c.id }
-            } else {
+            } else if c.own == nil {
                 BannerActions.close(c)
             }
         }
@@ -496,6 +519,7 @@ struct NotchView: View {
     /// Notification stack (same app + sender) opened in the history list.
     @State private var openStack: String?
     @ObservedObject private var openCode = OpenCodeClient.shared
+    @ObservedObject private var updater = Updater.shared
 
     /// Mac without a notch: content starts at the top (over the middle of the menu bar).
     /// Mac with a notch: leave room as tall as the physical notch.
@@ -901,12 +925,20 @@ struct NotchView: View {
             }
 
             HStack(spacing: 8) {
-                pill("Open", "arrow.up.forward.app") { model.open(n) }
+                if n.own == nil {
+                    pill("Open", "arrow.up.forward.app") { model.open(n) }
+                } else if n.own == .update {
+                    pill("Update now", "arrow.down.circle") { updater.install(); model.showUpdate() }
+                    pill("What's new", "sparkles") { UpdateLinks.page(updater.available); model.dismiss() }
+                }
                 if model.canReply && !model.replying {
                     pill("Reply", "arrowshape.turn.up.left") { model.startReply() }
                 }
                 Spacer()
-                pill("Close", "xmark") { model.close() }
+                pill(n.own == .update ? "Later" : "Close", "xmark") {
+                    if n.own == .update { updater.later() }
+                    model.close()
+                }
             }
         }
         .padding(.horizontal, 18)
@@ -970,6 +1002,7 @@ struct NotchView: View {
 
     /// Above the page in the newer looks: a new notification, a running timer or recording.
     @ViewBuilder private func extras(timerOnHome: Bool) -> some View {
+        if updater.showsRow { UpdateRow(fg: fg, bg: bg).transition(.opacity) }
         if let p = model.peek { peekRow(p).transition(.move(edge: .top).combined(with: .opacity)) }
         if activity.recordingStart != nil || (activity.timerActive && !(timerOnHome && model.tab == .home)) {
             ActivityCard(fg: fg).transition(.opacity)
@@ -979,6 +1012,7 @@ struct NotchView: View {
     private var classicHistory: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
+            if updater.showsRow, !controlsOpen { UpdateRow(fg: fg, bg: bg).transition(.opacity) }
             if let p = model.peek, !controlsOpen {
                 peekRow(p).transition(.move(edge: .top).combined(with: .opacity))
             }

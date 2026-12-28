@@ -251,7 +251,7 @@ struct OpenCodeSetupCard: View {
 
     @ViewBuilder private var action: some View {
         if setup.busy {
-            Spinner(fg: fg).frame(width: 18, height: 18).padding(.trailing, 4)
+            SetupSpinner(fg: fg).frame(width: 18, height: 18).padding(.trailing, 4)
         } else if !setup.installed {
             pill("Install", "arrow.down.circle.fill", filled: true) { setup.install() }
         } else if setup.running {
@@ -274,7 +274,7 @@ struct OpenCodeSetupCard: View {
 }
 
 /// Thin progress bar; with no value it shows a moving stripe (waiting for the download to start).
-private struct ProgressBar: View {
+struct ProgressBar: View {
     let fg: Color
     let value: Double?
     @State private var phase = false
@@ -300,7 +300,7 @@ private struct ProgressBar: View {
 }
 
 /// A small spinning arc in the island's text color.
-private struct Spinner: View {
+struct SetupSpinner: View {
     let fg: Color
     @State private var spin = false
     var body: some View {
