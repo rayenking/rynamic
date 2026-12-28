@@ -286,6 +286,25 @@ Rynamic is not notarized by Apple, so macOS blocks it the first time. Open it on
 **System Settings → Privacy & Security** and press **Open Anyway**. If macOS asks for the
 permissions below again after an update, remove Rynamic from the list and add it back.
 
+### Updates
+
+From 0.3.0 on, Rynamic tells you in the island when a new version is out. Press **Update** and
+it downloads the release from GitHub, checks it, puts it in place of the old one and opens
+again. If the new version doesn't start, the old one comes back. Coming from 0.2.1 or older,
+download the DMG once more.
+
+- **What is sent.** Once a day Rynamic asks `github.com` for its newest release. GitHub
+  sees your IP address and the version you have (`Rynamic/0.3.0`), nothing else. Turn it off in
+  **Settings → General → Updates**; **Check now** still works. Nothing is downloaded until you
+  press Update. Copies you build yourself only check when you press the button.
+- **What is checked.** An update has to be signed with the certificate all releases use, be
+  unchanged since, and have the version number it was offered as. That stops a download that was
+  swapped or altered on the way. It can't protect you if someone takes over the GitHub account
+  or the signing key, and Apple doesn't check these releases.
+- **Where it works.** Rynamic has to be in a folder your account can change, such as
+  Applications. If macOS stops it from replacing itself, allow Rynamic under **Privacy &
+  Security → App Management**.
+
 You can also build it yourself:
 
 ## Build from source
@@ -332,6 +351,15 @@ To sign releases with your own certificate (so permissions survive updates), add
 repository secrets: `SIGNING_P12`, the `.p12` file in base64, and `SIGNING_PASSWORD`, its
 password. The certificate has to be named `Rynamic Local Signing`. Without them releases are
 signed ad hoc.
+
+Installed copies only accept updates signed with the certificate named in
+`UpdateInstaller.swift`, so keep using the same one: with another certificate everybody has to
+download the next version by hand. CI refuses to publish a release that installed copies would
+refuse. In a fork, put your own certificate's SHA-1 and your repository there.
+
+Each release needs `Rynamic.zip` (the update) and `Rynamic.dmg` (the download on the website)
+under exactly those names. `scripts/test-update.sh` tries an update from start to finish; CI runs
+it on every build that isn't a release.
 
 ## Permissions
 

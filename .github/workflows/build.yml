@@ -64,6 +64,11 @@ jobs:
           for f in "$app/Contents/MacOS/Rynamic" "$app/Contents/Frameworks/libMediaRemoteAdapter.dylib"; do
             [[ "$(lipo -archs "$f")" == *x86_64* && "$(lipo -archs "$f")" == *arm64* ]] || { echo "::error::$f is not universal"; exit 1; }
           done
+          # Installed copies refuse an update that isn't signed with the usual certificate, so
+          # a release they would refuse is not published (UpdateInstaller.swift).
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REPOSITORY" == rayenking/rynamic ]]; then
+            "$app/Contents/MacOS/Rynamic" --verify-update "$app" "$VERSION" || { echo "::error::Installed copies would refuse this update. Is SIGNING_P12 still the same certificate?"; exit 1; }
+          fi
           mkdir dist
           ditto -c -k --keepParent "$app" dist/Rynamic.zip
           ./scripts/dmg.sh "$app" dist/Rynamic.dmg
@@ -75,6 +80,12 @@ jobs:
           name: Rynamic
           path: dist/
           if-no-files-found: error
+
+      # On a real Mac: this build updates itself to the newest release, and goes back when an
+      # update doesn't start.
+      - name: Try an update
+        if: github.ref_type != 'tag'
+        run: ./scripts/test-update.sh build/Rynamic.app
 
   release:
     if: github.ref_type == 'tag'

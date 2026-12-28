@@ -424,6 +424,7 @@ private struct IslandTab: View {
 
     @ViewBuilder private var general: some View {
         AccessSections(onAccessGranted: onAccessGranted)
+        UpdatesSection()
         Section("Behavior") {
             Toggle("Open on hover", isOn: $hoverExpand)
             Toggle("Haptic feedback", isOn: $hapticFeedback)
@@ -769,6 +770,7 @@ private struct AgentAvatarRow: View {
 // MARK: - About
 
 private struct AboutTab: View {
+    @ObservedObject private var updater = Updater.shared
     private static let repo = URL(string: "https://github.com/rayenking/rynamic")!
     private var version: String {
         let i = Bundle.main.infoDictionary
@@ -784,6 +786,14 @@ private struct AboutTab: View {
             VStack(spacing: 4) {
                 Text("Rynamic").font(.system(size: 26, weight: .bold))
                 Text(version).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            VStack(spacing: 6) {
+                Button(updater.available == nil ? "Check for updates" : updater.buttonTitle) { updater.press() }
+                    .disabled(!updater.pressable)
+                if updater.busy || updater.problem != nil || updater.lastCheck != nil {
+                    Text(updater.status).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).frame(maxWidth: 380)
+                }
             }
             Text("A Dynamic Island for your Mac: notifications, live activities, media, quick tools and a coding agent (OpenCode or Claude Code) in one small island at the top of the screen.")
                 .font(.system(size: 12.5)).multilineTextAlignment(.center).foregroundStyle(.secondary)

@@ -3,6 +3,8 @@
 # VERSION=1.2.3 BUILD=45 -> nomor versi; UNIVERSAL=1 -> Apple Silicon + Intel (dipakai saat rilis)
 set -e
 cd "$(dirname "$0")"
+# Hanya build dengan nomor versi yang mengecek update sendiri (lihat Updater.swift).
+RELEASE=false; [[ -n "$VERSION" ]] && RELEASE=true
 VERSION="${VERSION:-0.1.0}"
 BUILD="${BUILD:-1}"
 FLAGS=(-c release)
@@ -30,6 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>RynamicRelease</key><$RELEASE/>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
