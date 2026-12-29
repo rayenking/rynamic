@@ -406,6 +406,7 @@ private struct IslandTab: View {
     @AppStorage("ocSound") private var ocSound = true
     @AppStorage("codeAgent") private var codeAgent = "opencode"
     @AppStorage("claudePermissionMode") private var claudePermissionMode = "default"
+    @AppStorage("agyMode") private var agyMode = "default"
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
     @AppStorage("tabCode") private var tabCode = false
     @ObservedObject private var ocSetup = OpenCodeSetup.shared
@@ -661,14 +662,19 @@ private struct IslandTab: View {
             Picker("Agent", selection: $codeAgent) {
                 Text("OpenCode").tag("opencode")
                 Text("Claude Code").tag("claude")
+                Text("Antigravity").tag("antigravity")
             }
             if codeAgent == "claude" {
                 ClaudeCodeSetupRow()
+            } else if codeAgent == "antigravity" {
+                AntigravitySetupRow()
             } else {
                 OpenCodeSetupCard(fg: .primary)
             }
             Toggle("Show the Code tab", isOn: $tabCode)
-                .disabled(codeAgent == "claude" ? ClaudeCodeBackend.binaryPath == nil : !ocSetup.installed)
+                .disabled(codeAgent == "claude"
+                          ? ClaudeCodeBackend.binaryPath == nil
+                          : (codeAgent == "antigravity" ? AntigravityBackend.binaryPath == nil : !ocSetup.installed))
             Group {
                 if codeAgent == "claude" {
                     Picker("Permissions", selection: Binding(
@@ -681,9 +687,20 @@ private struct IslandTab: View {
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption).foregroundStyle(.orange)
                     }
+                } else if codeAgent == "antigravity" {
+                    Picker("Mode", selection: Binding(
+                        get: { agyMode },
+                        set: { OpenCodeClient.shared.antigravity.setMode($0); agyMode = $0 })) {
+                        ForEach(AntigravityBackend.executionModes, id: \.id) { m in Text(m.title).tag(m.id) }
+                    }
+                    if agyMode == "bypass" {
+                        Label("Antigravity can edit files and run commands without asking. Use it only in folders you trust.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
                 }
-                Toggle("Show OpenCode activity in the idle island", isOn: $laOpenCode)
-                Toggle("Play a sound when OpenCode finishes or needs you", isOn: $ocSound)
+                Toggle("Show coding agent activity in the idle island", isOn: $laOpenCode)
+                Toggle("Play a sound when the coding agent finishes or needs you", isOn: $ocSound)
                 if ocSound {
                     ForEach(OCSound.cues, id: \.id) { c in OCSoundPicker(cue: c.id, title: "\(c.title) sound") }
                 }
@@ -697,7 +714,9 @@ private struct IslandTab: View {
         } footer: {
             Text(codeAgent == "claude"
                  ? "Optional. The Code tab runs Claude Code on this Mac with your own login, settings, skills and CLAUDE.md. Permission asks show in the island. Sessions are Claude Code's own; removing one here only hides it."
-                 : "Optional. The Code tab chats with the OpenCode coding agent running on this Mac. While it's off, Rynamic never starts or talks to OpenCode.")
+                 : (codeAgent == "antigravity"
+                    ? "Optional. The Code tab runs Google Antigravity CLI (agy) on this Mac with your own login, settings, skills and MCP servers. Sessions are Antigravity's own; removing one here only hides it."
+                    : "Optional. The Code tab chats with the OpenCode coding agent running on this Mac. While it's off, Rynamic never starts or talks to OpenCode."))
                 .footnote()
         }
     }
@@ -815,6 +834,7 @@ private struct AboutTab: View {
                 Text("Built with").font(.system(size: 12, weight: .semibold))
                 credit("OpenCode", "a coding agent for the Code tab", "https://opencode.ai")
                 credit("Claude Code", "a coding agent for the Code tab, by Anthropic", "https://claude.com/product/claude-code")
+                credit("Antigravity", "a coding agent for the Code tab, by Google", "https://antigravity.google")
                 credit("mediaremote-adapter", "by Jonas van den Berg and contributors, BSD-3-Clause",
                        "https://github.com/ungive/mediaremote-adapter")
             }
@@ -856,6 +876,35 @@ private struct ClaudeCodeSetupRow: View {
         }
         .task {
             guard let bin = ClaudeCodeBackend.binaryPath else { return }
+            let p = Process(); let out = Pipe()
+            p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["--version"]; p.standardOutput = out
+            try? p.run(); p.waitUntilExit()
+            version = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+}
+
+/// Settings row for Google Antigravity CLI (`agy`): found or not, and its version.
+private struct AntigravitySetupRow: View {
+    @State private var version: String?
+
+    var body: some View {
+        HStack {
+            Image(systemName: AntigravityBackend.binaryPath != nil ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(AntigravityBackend.binaryPath != nil ? IslandColors.green : .red)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AntigravityBackend.binaryPath != nil ? "Antigravity CLI found" : "Antigravity CLI is not installed")
+                Text(AntigravityBackend.binaryPath.map { (version.map { "agy \($0) · " } ?? "") + $0 } ?? "Install agy, sign in once in Terminal, then come back.")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Spacer()
+            if AntigravityBackend.binaryPath == nil {
+                Link("Get Antigravity", destination: URL(string: "https://antigravity.google")!)
+            }
+        }
+        .task {
+            guard let bin = AntigravityBackend.binaryPath else { return }
             let p = Process(); let out = Pipe()
             p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["--version"]; p.standardOutput = out
             try? p.run(); p.waitUntilExit()

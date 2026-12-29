@@ -111,7 +111,7 @@ final class OpenCodeClient: ObservableObject {
     @Published var currentID: String? {
         didSet {
             guard currentID != oldValue else { return }
-            UserDefaults.standard.set(currentID, forKey: isClaude ? "claudeSession" : "ocSession")
+            UserDefaults.standard.set(currentID, forKey: sessionDefaultsKey)
             items = []; streaming = ""; context = nil; subagents = [:]
             if currentID != nil { drafting = false; loadMessages(); loadContext() }
         }
@@ -199,6 +199,10 @@ final class OpenCodeClient: ObservableObject {
             let a = UserDefaults.standard.string(forKey: "claudeAgent") ?? ""
             return a.isEmpty ? "claude" : a
         }
+        if isAntigravity {
+            let a = UserDefaults.standard.string(forKey: "agyAgent") ?? ""
+            return a.isEmpty ? "antigravity" : a
+        }
         guard let a = current?.agent ?? UserDefaults.standard.string(forKey: "ocLastAgent"), !a.isEmpty else { return "agent" }
         return agents.first { $0.id == a }?.name ?? a
     }
@@ -208,6 +212,10 @@ final class OpenCodeClient: ObservableObject {
         if isClaude {
             let m = UserDefaults.standard.string(forKey: "claudeModel") ?? "default"
             return (models.first { $0.modelID == m } ?? ClaudeCodeBackend.models.first { $0.modelID == m })?.name ?? m
+        }
+        if isAntigravity {
+            let m = UserDefaults.standard.string(forKey: "agyModel") ?? "default"
+            return (models.first { $0.modelID == m } ?? AntigravityBackend.fallbackModels.first { $0.modelID == m })?.name ?? m
         }
         guard let c = current, !c.model.isEmpty else { return lastModel?.name ?? "model" }
         return models.first { $0.modelID == c.model && (c.provider.isEmpty || $0.providerID == c.provider) }?.name ?? c.model
@@ -220,6 +228,7 @@ final class OpenCodeClient: ObservableObject {
     }
     var currentModelID: String? {
         if isClaude { return "claude/" + (UserDefaults.standard.string(forKey: "claudeModel") ?? "default") }
+        if isAntigravity { return "antigravity/" + (UserDefaults.standard.string(forKey: "agyModel") ?? "default") }
         if let c = current, !c.model.isEmpty {
             return models.first { $0.modelID == c.model && (c.provider.isEmpty || $0.providerID == c.provider) }?.id
         }
@@ -227,6 +236,7 @@ final class OpenCodeClient: ObservableObject {
     }
     var currentAgentID: String? {
         if isClaude { let a = UserDefaults.standard.string(forKey: "claudeAgent") ?? ""; return a.isEmpty ? "default" : a }
+        if isAntigravity { let a = UserDefaults.standard.string(forKey: "agyAgent") ?? ""; return a.isEmpty ? "default" : a }
         return current?.agent ?? UserDefaults.standard.string(forKey: "ocLastAgent") }
     /// The composer has focus (the island stays open and takes keyboard input).
     @Published var composerFocused = false
@@ -242,7 +252,11 @@ final class OpenCodeClient: ObservableObject {
             case "seven_day": return "Weekly limit"
             case "seven_day_opus": return "Weekly (Opus)"
             case "seven_day_sonnet": return "Weekly (Sonnet)"
-            default: return id.replacingOccurrences(of: "_", with: " ").capitalized
+            case "gemini-5h": return "Gemini 5-hour"
+            case "gemini-weekly": return "Gemini Weekly"
+            case "3p-5h": return "Claude/GPT 5-hour"
+            case "3p-weekly": return "Claude/GPT Weekly"
+            default: return id.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalized
             }
         }
     }
@@ -264,18 +278,31 @@ final class OpenCodeClient: ObservableObject {
 
     private var base: URL?
     private var auth = ""
-    /// Claude Code as the agent instead of OpenCode ("codeAgent" setting).
+    /// Alternative backends for the Code tab ("codeAgent" setting).
     lazy var claude = ClaudeCodeBackend(store: self)
+    lazy var antigravity = AntigravityBackend(store: self)
     var isClaude: Bool { CodeAgentKind.current == .claude }
+    var isAntigravity: Bool { CodeAgentKind.current == .antigravity }
+    var sessionDefaultsKey: String {
+        switch CodeAgentKind.current {
+        case .opencode: return "ocSession"
+        case .claude: return "claudeSession"
+        case .antigravity: return "agySession"
+        }
+    }
     private var startedKind: CodeAgentKind?
     private var stream: Task<Void, Never>?
     private var reloadWork: DispatchWorkItem?
     private var started = false
 
-    /// The Code tab is opt-in (Settings → Code): with it off, Rynamic never talks to OpenCode.
+    /// The Code tab is opt-in (Settings → Code): with it off, Rynamic never talks to the coding agent.
     var enabled: Bool {
-        UserDefaults.standard.bool(forKey: "tabCode")
-            && (isClaude ? ClaudeCodeBackend.binaryPath != nil : OpenCodeSetup.binaryPath != nil)
+        guard UserDefaults.standard.bool(forKey: "tabCode") else { return false }
+        switch CodeAgentKind.current {
+        case .opencode: return OpenCodeSetup.binaryPath != nil
+        case .claude: return ClaudeCodeBackend.binaryPath != nil
+        case .antigravity: return AntigravityBackend.binaryPath != nil
+        }
     }
     private var enableWatch: NSObjectProtocol?
     var current: Session? { sessions.first { $0.id == currentID } }
@@ -317,6 +344,7 @@ final class OpenCodeClient: ObservableObject {
                     self.disconnect("Switching agent")
                     self.sessions = []; self.items = []; self.streaming = ""; self.context = nil
                     self.permissions = []; self.forms = []; self.models = []; self.agents = []; self.commands = []
+                    self.usageLimits = []; self.usageUpdated = nil
                     self.currentID = nil; self.drafting = false
                 }
                 if self.enabled && !self.started { self.start() }
@@ -326,7 +354,7 @@ final class OpenCodeClient: ObservableObject {
         guard !started, enabled else { return }
         started = true
         startedKind = CodeAgentKind.current
-        currentID = UserDefaults.standard.string(forKey: isClaude ? "claudeSession" : "ocSession")
+        currentID = UserDefaults.standard.string(forKey: sessionDefaultsKey)
         connect()
     }
 
@@ -334,6 +362,7 @@ final class OpenCodeClient: ObservableObject {
         // Demo mode never talks to the real server: it shows sample sessions instead.
         if DemoMode.isOn { demoSample(); return }
         if isClaude { claude.start(); return }
+        if isAntigravity { antigravity.start(); return }
         state = .connecting
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
@@ -374,6 +403,7 @@ final class OpenCodeClient: ObservableObject {
     /// Close the connection without retrying (server stopped, or Code tab turned off).
     func disconnect(_ why: String) {
         claude.stop()
+        antigravity.stop()
         stream?.cancel(); stream = nil
         base = nil
         busy = []; activity = [:]; busySince = [:]
@@ -461,6 +491,7 @@ final class OpenCodeClient: ObservableObject {
 
     func loadSessions() {
         if isClaude { claude.loadSessions(); return }
+        if isAntigravity { antigravity.loadSessions(); return }
         let dir = project
         request("GET", "api/session", query: ["limit": "50", "directory": dir, "parentID": "null", "archived": "false"]) { [weak self] j in
             guard let self, self.project == dir else { return }
@@ -497,6 +528,7 @@ final class OpenCodeClient: ObservableObject {
             if !projects.contains(project) { projects.insert(project, at: 0) }
             return
         }
+        if isAntigravity { antigravity.loadProjects(); return }
         request("GET", "api/project") { [weak self] j in
             guard let self else { return }
             var list = Self.dataArray(j)
@@ -513,6 +545,7 @@ final class OpenCodeClient: ObservableObject {
 
     func loadModels() {
         if isClaude { models = ClaudeCodeBackend.models; return }
+        if isAntigravity { antigravity.loadModels(); return }
         request("GET", "api/model") { [weak self] j in
             let list = Self.dataArray(j).compactMap { m -> Model? in
                 guard let id = (m["modelID"] as? String) ?? (m["id"] as? String), let p = m["providerID"] as? String,
@@ -529,6 +562,7 @@ final class OpenCodeClient: ObservableObject {
 
     func loadAgents() {
         if isClaude { agents = ClaudeCodeBackend.loadAgents(project: project); return }
+        if isAntigravity { antigravity.loadAgents(); return }
         request("GET", "api/agent") { [weak self] j in
             let list = Self.dataArray(j).compactMap { a -> Agent? in
                 guard let id = a["id"] as? String, (a["hidden"] as? Bool) != true,
@@ -550,6 +584,7 @@ final class OpenCodeClient: ObservableObject {
 
     func setAgent(_ a: Agent) {
         if isClaude { claude.setAgent(a); return }
+        if isAntigravity { antigravity.setAgent(a); return }
         UserDefaults.standard.set(a.id, forKey: "ocLastAgent")
         objectWillChange.send()
         guard let sid = currentID else { return }
@@ -561,6 +596,10 @@ final class OpenCodeClient: ObservableObject {
     /// a "compact" row (from the session.compaction.* events) until the summary is in.
     func compact() {
         if isClaude { claude.send(text: "/compact", files: []); return }
+        if isAntigravity {
+            items.append(.error(id: UUID().uuidString, text: "Use `agy conversations compact` in Terminal to compact Antigravity sessions"))
+            return
+        }
         guard let sid = currentID else { return }
         compactPending = true
         items.append(.tool(id: "local-compact-\(UUID().uuidString)", name: "compact", summary: "Summarizing older messages…",
@@ -599,7 +638,8 @@ final class OpenCodeClient: ObservableObject {
             if !args.isEmpty, let a = agents.first(where: { $0.id.lowercased() == args.lowercased() || $0.name.lowercased() == args.lowercased() }) {
                 setAgent(a)
             } else { picker = .agent }
-        case "undo" where isClaude, "redo" where isClaude, "web" where isClaude, "window" where isClaude:
+        case "undo" where isClaude || isAntigravity, "redo" where isClaude || isAntigravity,
+             "web" where isClaude || isAntigravity, "window" where isClaude || isAntigravity:
             items.append(.error(id: UUID().uuidString, text: "/\(name) works with OpenCode only"))
         case "undo": undoLast()
         case "redo": redo()
@@ -615,8 +655,9 @@ final class OpenCodeClient: ObservableObject {
         case "web", "window": openWeb()
         case "delete": if let sid = currentID { deleteSession(sid) }
         default:
-            // Claude Code runs its own slash commands (custom ones, skills, /clear…) from the prompt.
+            // Claude Code and Antigravity run their own slash commands/skills from the prompt.
             if isClaude { claude.send(text: text, files: []); return }
+            if isAntigravity { antigravity.send(text: text, files: []); return }
             guard commands.contains(where: { $0.name == name }) else {
                 items.append(.error(id: UUID().uuidString, text: "Unknown command /\(name)")); return
             }
@@ -749,6 +790,7 @@ final class OpenCodeClient: ObservableObject {
     func loadMessages() {
         guard let sid = currentID else { return }
         if isClaude { claude.loadMessages(sid); return }
+        if isAntigravity { antigravity.loadMessages(sid); return }
         request("GET", "api/session/\(sid)/message", query: ["limit": "80"]) { [weak self] j in
             guard let self, self.currentID == sid else { return }
             let msgs = Self.dataArray(j).sorted {
@@ -840,6 +882,7 @@ final class OpenCodeClient: ObservableObject {
     func loadSubagent(_ id: String) {
         guard let s = subagents[id] else { return }
         if isClaude { claude.loadSubagent(id); return }
+        if isAntigravity { return }
         guard let child = s.childSession else { return }
         request("GET", "api/session/\(child)/message", query: ["limit": "80"]) { [weak self] j in
             guard let self, self.subagents[id] != nil else { return }
@@ -907,6 +950,7 @@ final class OpenCodeClient: ObservableObject {
         draft = ""
         attachments = []
         if isClaude { claude.send(text: text, files: files); return }
+        if isAntigravity { antigravity.send(text: text, files: files); return }
         let post: (String) -> Void = { [weak self] sid in
             guard let self else { return }
             let localID = "local-\(UUID().uuidString)"
@@ -951,6 +995,7 @@ final class OpenCodeClient: ObservableObject {
 
     func newSession(done: ((String?) -> Void)? = nil) {
         if isClaude { done?(claude.newSession()); return }
+        if isAntigravity { done?(antigravity.newSession()); return }
         var body: [String: Any] = ["location": ["directory": project]]
         if let a = UserDefaults.standard.string(forKey: "ocLastAgent") { body["agent"] = a }
         if let m = lastModel { body["model"] = ["id": m.modelID, "providerID": m.providerID] }
@@ -981,6 +1026,12 @@ final class OpenCodeClient: ObservableObject {
             if wasCurrent { if let next = sessions.first { currentID = next.id } else { startDraft() } }
             return
         }
+        if isAntigravity {
+            let wasCurrent = id == currentID
+            antigravity.deleteSession(id)
+            if wasCurrent { if let next = sessions.first { currentID = next.id } else { startDraft() } }
+            return
+        }
         let wasCurrent = id == currentID
         sessions.removeAll { $0.id == id }
         request("DELETE", "api/session/\(id)") { [weak self] _ in self?.loadSessions() }
@@ -998,6 +1049,15 @@ final class OpenCodeClient: ObservableObject {
                 if detailed { claude.refreshContext(sid) }
             } else { claude.setContext(nil) }
             if detailed, (usageUpdated.map { Date().timeIntervalSince($0) > 60 } ?? true) { claude.refreshUsage() }
+            return
+        }
+        if isAntigravity {
+            if let sid = currentID {
+                if context == nil { antigravity.loadMessages(sid) }
+            } else {
+                antigravity.setContext(input: 0, cacheRead: 0, output: 0)
+            }
+            if detailed, (usageUpdated.map { Date().timeIntervalSince($0) > 60 } ?? true) { antigravity.refreshUsage() }
             return
         }
         guard let sid = currentID else { return }
@@ -1028,7 +1088,7 @@ final class OpenCodeClient: ObservableObject {
     /// web app takes it as `?auth_token=` on any route; its session route is
     /// `/server/<base64url(server origin)>/session/<id>`.
     func openWeb() {
-        if isClaude { return }
+        if isClaude || isAntigravity { return }
         guard let base else { return }
         let sid = currentID
         request("POST", "api/pair", body: [String: Any]()) { [weak self] j in
@@ -1070,7 +1130,7 @@ final class OpenCodeClient: ObservableObject {
     /// Undo this user message and everything after it (also restores the files), like /undo in the TUI.
     /// Its text goes back into the prompt field so it can be edited and sent again.
     func revert(to messageID: String, text: String) {
-        if isClaude { return }
+        if isClaude || isAntigravity { return }
         guard let sid = currentID, messageID.hasPrefix("msg_") else { return }
         request("POST", "api/session/\(sid)/revert/stage", body: ["messageID": messageID, "files": true]) { [weak self] j in
             guard let self, j != nil else { return }
@@ -1091,18 +1151,21 @@ final class OpenCodeClient: ObservableObject {
 
     func interrupt() {
         if isClaude { claude.interrupt(); return }
+        if isAntigravity { antigravity.interrupt(); return }
         guard let sid = currentID else { return }
         request("POST", "api/session/\(sid)/interrupt")
     }
 
     func reply(_ p: Permission, _ decision: String) {
         if isClaude { claude.reply(p, decision); return }
+        if isAntigravity { permissions.removeAll { $0.id == p.id }; return }
         permissions.removeAll { $0.id == p.id }
         request("POST", "api/session/\(p.sessionID)/permission/\(p.id)/reply", body: ["decision": decision])
     }
 
     func setModel(_ m: Model) {
         if isClaude { claude.setModel(m); return }
+        if isAntigravity { antigravity.setModel(m); return }
         UserDefaults.standard.set(m.id, forKey: "ocLastModel")
         objectWillChange.send()
         guard let sid = currentID else { return }

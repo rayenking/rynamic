@@ -829,7 +829,7 @@ struct OCSessionPicker: View {
 
     private var actions: [OCSearchList.Action] {
         var all: [OCSearchList.Action] = [.init(icon: "plus", title: "New session") { oc.startDraft() }]
-        if web && !oc.isClaude {
+        if web && !oc.isClaude && !oc.isAntigravity {
             all.append(.init(icon: "safari", title: "Open in OpenCode web") { oc.openWeb(); close() })
         }
         return all
@@ -896,7 +896,7 @@ struct OCContextView: View {
                     stat("Cache read", OCContextRing.k(c.cacheRead))
                     stat("New input", OCContextRing.k(c.lastInput))
                 }
-                if oc.isClaude && !oc.usageLimits.isEmpty { OCUsageLimits(fg: fg) }
+                if (oc.isClaude || oc.isAntigravity) && !oc.usageLimits.isEmpty { OCUsageLimits(fg: fg) }
                 Text("WHAT'S IN THE SESSION").font(.system(size: 9.5, weight: .bold)).tracking(0.6).foregroundStyle(fg.opacity(0.45))
                 ScrollView {
                     VStack(spacing: 4) {

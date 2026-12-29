@@ -4,11 +4,17 @@ import SwiftUI
 
 /// Which coding agent the Code tab drives ("codeAgent" setting).
 enum CodeAgentKind: String {
-    case opencode, claude
+    case opencode, claude, antigravity
     static var current: CodeAgentKind {
         CodeAgentKind(rawValue: UserDefaults.standard.string(forKey: "codeAgent") ?? "") ?? .opencode
     }
-    var title: String { self == .claude ? "Claude Code" : "OpenCode" }
+    var title: String {
+        switch self {
+        case .opencode: return "OpenCode"
+        case .claude: return "Claude Code"
+        case .antigravity: return "Antigravity"
+        }
+    }
 }
 
 /// Claude Code as the Code tab's agent: one `claude -p` child process per open session,

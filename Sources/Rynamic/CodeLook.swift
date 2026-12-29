@@ -70,9 +70,12 @@ struct OCAvatar: View {
         if IslandColors.accent == nil {
             ZStack {
                 Circle().fill(fg.opacity(0.08))
-                if CodeAgentKind.current == .claude {
+                switch CodeAgentKind.current {
+                case .claude:
                     AgentGlyph(color: fg).frame(width: size * 0.5, height: size * 0.5)
-                } else {
+                case .antigravity:
+                    Image(systemName: "sparkles").font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(fg)
+                case .opencode:
                     OpenCodeMark(color: fg).frame(width: size * 0.4, height: size * 0.5)
                 }
             }
@@ -254,7 +257,7 @@ struct OCSessionBar: View {
                 iconButton("stop.fill", size: 10, fill: 0.09, help: "Stop") { oc.interrupt() }
             }
             iconButton("plus", help: "New session") { oc.startDraft() }
-            if !oc.isClaude && !narrow {
+            if !oc.isClaude && !oc.isAntigravity && !narrow {
                 iconButton("safari", help: "Open this session in OpenCode web") { oc.openWeb() }
             }
         }

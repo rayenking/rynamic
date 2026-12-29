@@ -45,6 +45,7 @@ struct IslandSettingsView: View {
     @AppStorage("ocSound") private var ocSound = true
     @AppStorage("codeAgent") private var codeAgent = "opencode"
     @AppStorage("claudePermissionMode") private var claudePermissionMode = "default"
+    @AppStorage("agyMode") private var agyMode = "default"
     @AppStorage("codeTheme") private var codeTheme = "rynamic"
     @AppStorage(CodeLook.key) private var codeLook = CodeLook.standard.rawValue
     @AppStorage("tabCode") private var tabCode = false
@@ -175,7 +176,8 @@ struct IslandSettingsView: View {
             case "code":
                     card("Agent") {
                         line("Agent") {
-                            Segments(fg: fg, selection: $codeAgent, options: [("OpenCode", "opencode"), ("Claude Code", "claude")])
+                            Segments(fg: fg, selection: $codeAgent,
+                                     options: [("OpenCode", "opencode"), ("Claude Code", "claude"), ("Antigravity", "antigravity")])
                         }
                         if codeAgent == "claude" {
                             line("Permissions") {
@@ -198,11 +200,34 @@ struct IslandSettingsView: View {
                                 }
                                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                             }
+                        } else if codeAgent == "antigravity" {
+                            line("Mode") {
+                                Menu {
+                                    ForEach(AntigravityBackend.executionModes, id: \.id) { m in
+                                        Button { OpenCodeClient.shared.antigravity.setMode(m.id); agyMode = m.id } label: {
+                                            if m.id == agyMode { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if agyMode == "bypass" {
+                                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(OCStyle.orange)
+                                        }
+                                        Text(AntigravityBackend.executionModes.first { $0.id == agyMode }?.title ?? "Default (from settings)")
+                                            .font(.system(size: 11.5, weight: .medium))
+                                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.5)
+                                    }
+                                    .foregroundStyle(fg.opacity(0.85))
+                                }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                            }
                         }
                     }
-                    if codeAgent != "claude" { card("OpenCode") { OpenCodeSetupCard(fg: fg) } }
+                    if codeAgent == "opencode" { card("OpenCode") { OpenCodeSetupCard(fg: fg) } }
                     card("Code tab") {
-                        let canShow = codeAgent == "claude" ? ClaudeCodeBackend.binaryPath != nil : ocSetup.installed
+                        let canShow = codeAgent == "claude"
+                            ? ClaudeCodeBackend.binaryPath != nil
+                            : (codeAgent == "antigravity" ? AntigravityBackend.binaryPath != nil : ocSetup.installed)
                         line("Show Code tab") { Switch(fg: fg, bg: bg, isOn: $tabCode) }
                             .disabled(!canShow).opacity(canShow ? 1 : 0.4)
                         Group {
@@ -235,8 +260,11 @@ struct IslandSettingsView: View {
                             }
                         }
                         .disabled(!tabCode).opacity(tabCode ? 1 : 0.4)
-                        if codeAgent != "claude" && !ocSetup.installed {
+                        if codeAgent == "opencode" && !ocSetup.installed {
                             Text("Install OpenCode above to use the Code tab. Without it, Rynamic is just the island.")
+                                .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
+                        } else if codeAgent == "antigravity" && AntigravityBackend.binaryPath == nil {
+                            Text("Install Antigravity CLI (agy) from antigravity.google and sign in once in Terminal.")
                                 .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5))
                         }
                     }
