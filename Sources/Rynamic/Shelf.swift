@@ -56,16 +56,27 @@ final class ShelfStore: ObservableObject {
 
 struct ShelfView: View {
     let fg: Color
+    /// Files went to another computer: the island closes and the pill takes over.
+    var sent: () -> Void = {}
+    @ObservedObject private var link = Rynlink.shared
     @ObservedObject var shelf = ShelfStore.shared
     @State private var targeted = false
 
     var body: some View {
+        VStack(spacing: 8) {
+            if link.isOn { DeviceDrops(fg: fg, sent: sent) }
+            if IslandPage.shelf.isShown { keep }
+        }
+        .foregroundStyle(fg)
+    }
+
+    private var keep: some View {
         VStack(alignment: .leading, spacing: 8) {
             if shelf.urls.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "tray.and.arrow.down").font(.system(size: 22))
-                    Text("Drop files here").font(.system(size: 12, weight: .medium))
-                    Text("Keep them here, drag them out anytime, or send with AirDrop")
+                    Text(link.isOn && !link.devices.isEmpty ? "Drop here to keep them" : "Drop files here").font(.system(size: 12, weight: .medium))
+                    Text(link.isOn && !link.devices.isEmpty ? "Drag them out anytime, or send with AirDrop" : "Keep them here, drag them out anytime, or send with AirDrop")
                         .font(.system(size: 10)).foregroundStyle(fg.opacity(0.5)).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 18)
@@ -93,7 +104,6 @@ struct ShelfView: View {
             ShelfStore.load(providers) { shelf.add($0) }
             return true
         }
-        .foregroundStyle(fg)
     }
 
     private func pill(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
@@ -137,6 +147,9 @@ private struct ShelfItem: View {
             Button("Open") { NSWorkspace.shared.open(url) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             Button("AirDrop") { ShelfStore.shared.airDrop([url]) }
+            if Rynlink.shared.isOn {
+                ForEach(Rynlink.shared.devices) { d in Button("Send to \(d.name)") { Rynlink.shared.send([url], to: d) } }
+            }
             Divider()
             Button("Remove from shelf") { ShelfStore.shared.remove(url) }
         }

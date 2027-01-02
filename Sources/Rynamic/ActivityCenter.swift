@@ -58,7 +58,9 @@ final class ActivityCenter: ObservableObject {
     var incomingCall: CallMonitor.Incoming? { d.bool(forKey: "laCall") ? CallMonitor.shared.incoming : nil }
     /// Rynamic itself is reciting the Quran (Home card / reader).
     var quranActive: Bool { QuranStore.shared.playing != nil }
-    var hasActivity: Bool { hud != nil || flash != nil || recordingStart != nil || call != nil || incomingCall != nil || timerActive || openCodeBusy || openCodeAttention || quranActive || musicActive }
+    /// Files to or from a paired computer.
+    var transfer: Rynlink.Transfer? { Rynlink.shared.transfer }
+    var hasActivity: Bool { transfer != nil || hud != nil || flash != nil || recordingStart != nil || call != nil || incomingCall != nil || timerActive || openCodeBusy || openCodeAttention || quranActive || musicActive }
 
     /// A call started, ended or was muted: refresh the pill (pop when it starts).
     func callChanged() {
@@ -68,6 +70,11 @@ final class ActivityCenter: ObservableObject {
         if lastCall && !was { pulse() }
     }
     private var lastCall = false
+
+    /// A transfer started, moved on or ended: refresh the pill (pop when it asks).
+    func transferChanged() {
+        withAnimation(NotchView.morph) { objectWillChange.send() }
+    }
 
     /// OpenCode state changed: refresh the pill (pop when the agent starts / asks).
     func openCodeChanged() {
@@ -465,7 +472,7 @@ final class ActivityCenter: ObservableObject {
 // MARK: - Views
 
 /// Idle pill content while a live activity runs.
-/// Priority: HUD > alert > OpenCode permission > recording > timer > OpenCode working > music.
+/// Priority: HUD > alert > OpenCode permission > recording > call > files > timer > OpenCode working > music.
 struct ActivityPill: View {
     let fg: Color
     /// Briefly large (burst) before shrinking to the pill.
@@ -489,6 +496,7 @@ struct ActivityPill: View {
         if let f = center.flash { return "flash-\(f.id)" }
         if center.openCodeAttention { return "oc" }
         if center.recordingStart != nil { return "rec" }
+        if let t = center.transfer { return t.phase == .asking ? "ask" : "files" }
         if center.timerActive { return "timer" }
         if center.openCodeBusy { return "oc" }
         if center.quranActive { return "quran" }
@@ -535,6 +543,8 @@ struct ActivityPill: View {
                 }
             } else if let c = center.call {
                 CallPill(call: c, fg: fg, k: k, hovered: hovered)
+            } else if center.transfer != nil {
+                TransferPill(fg: fg, k: k, hovered: hovered)
             } else if center.timerActive {
                 // Like iPhone: orange progress ring on the left, time left on the right.
                 TimelineView(.periodic(from: .now, by: 0.25)) { ctx in

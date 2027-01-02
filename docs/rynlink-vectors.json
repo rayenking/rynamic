@@ -1,0 +1,158 @@
+{
+  "about": "Test data for docs/rynlink.md, protocol version 1. Keys and nonces are fixed here only so that results can be compared; never use them. All bytes are hex. In \"names\", \"in\" is what was offered and \"out\" the cleaned name.",
+  "prologue": "72796e6c696e6b2f31",
+  "initiatorStaticPrivate": "bfd00cf445532a2abe179f36729eef847b6d2d4af041d3be5f52aa7ba98e7f18",
+  "initiatorStaticPublic": "5d5c7950c1493b56668665a318e2f6781c52a8ce873b619c4c8398df0a6e1419",
+  "initiatorDeviceId": "3c16b7725fc79a7c",
+  "responderStaticPrivate": "9ec773f3fedd6838f3d8628fa9ebc3d3fc8e3f07dc7a605365b1d50e55c7bc58",
+  "responderStaticPublic": "a1dbf18e9484123c4fbaafc7dece03436f8b8ab296bd259db79958bcb932f952",
+  "responderDeviceId": "4324ba5766211c28",
+  "initiatorEphemeralPrivate": "afbcd2b7500694cdcffb01cdd6d33b3d3f86063639e2e019e7e54a007ae64249",
+  "responderEphemeralPrivate": "83ba975caf25cc0165c0e01834b3c678a2111e230fb87b132aa049d4222cbda1",
+  "handshakeMessages": [
+    "63d053a1b809834a8e6f756e283d3f289222d6e6d1e926f593f5e7a90571223d",
+    "d8e6d88b0c19c9e94a24c3e1d102a0f74bb50ef43c71679c8f3812b3c210cd05e8e951dc55a0dc60d170371f4a600900e3359c8c79e2b83c0c1eac966ffff609d327bc06245f696e777b98064537e2782ed20cfac9a846a599a7d35a9b3d2f16",
+    "a0e784045cb60977d50b205a6f70fe3219917573527a6b3ea67417e51d575690d5d60390efe617da9679748e4b709363ea76176bd90b75ab85abaa6a959491b4"
+  ],
+  "handshakeHash": "99c79ed84ba97ab0b9f55674883e7c238d946f01982deba7dbabbacaffaeff55",
+  "initiatorToResponderKey": "d65ff4eb1c263e0836cf9645a65deeb6ae36efa57a46ee1090b99a3900147612",
+  "responderToInitiatorKey": "18ab118f926e0b864f97ef863c83bad7d7502f8be07b4f8afddec63b3fc28bbe",
+  "pairing": {
+    "nI": "3af7e9f97004029972f41fdbbb7411f698da16d7566b285d59fbd476caf57527",
+    "nR": "7575663728fb4caaa1a0baa95d8b2ec862f76f736ebefc80dac10fffca071cae",
+    "commit": "b624d5429c462687beb5009964bfa71977fc6901e0ae631302d77a6de2e881d5",
+    "codeBytes": "4551ae10d98c9778",
+    "code": "170168"
+  },
+  "transport": [
+    {
+      "from": "initiator",
+      "plain": "017b2274797065223a2268656c6c6f222c2270726f746f636f6c223a312c22617070223a2252796e616d6963222c2276657273696f6e223a22302e352e30222c22646576696365223a22416c65782773204d6163426f6f6b222c22706c6174666f726d223a226d61636f73222c226d6f6465223a2270616972227d",
+      "wire": "008b5e9ce880c3e8f5313b3f7dc3cbd498c5babb719e129ef92b898a260f710b3b06b2af3b4f40b89239759cc4172aaa1ba97ba688a7c4f8d5bff943e4f4ebb06ccf31658a2945175692ea6e00c36563f3c41d201bdcd67bfcd87ba95db4e4a4be43d673802226e79c63bde41230701462c1bb86c3aac76a6e23b5cd551227504a52a6e1a1b77684065754e7f5"
+    },
+    {
+      "from": "responder",
+      "plain": "017b2274797065223a2268656c6c6f222c2270726f746f636f6c223a312c22617070223a2252796e626172222c2276657273696f6e223a22302e332e30222c22646576696365223a22416c6578205043222c22706c6174666f726d223a2277696e646f7773227d",
+      "wire": "0077b1ba221bb61bb26b67b3c809bc0b0f78ed882383cf5589732864f7f879ad9cdcb688ba49119d400c88e70aeb6dc314abd63ffaa307175063ad561b2e925c07027948bb3956a1d1e549786b676ca606b3c98b5ba989bdc6c97adf1f73b92e8961561c8b6ab97d71bae5ed00532b17db1512c58ce15a366a"
+    },
+    {
+      "from": "initiator",
+      "plain": "017b2274797065223a2270616972436f6d6d6974222c2276616c7565223a2262363234643534323963343632363837626562353030393936346266613731393737666336393031653061653633313330326437376136646532653838316435227d",
+      "wire": "0071b9b196d6d1066958a72b14a654072909f36cb2ea3ef8b6ffd1f52514a9e71e95e043dd3c44ff387fb28a324ff5c06488980d514296cfb0fd098ec2b4141b1f940ecb1a7defc8c683d975c735f0d3505bc9b4c4cc88eee6f14e42da75f7e8b7191a91d89b003085b88371285582a829c23c"
+    },
+    {
+      "from": "responder",
+      "plain": "017b2274797065223a22706169724e6f6e6365222c2276616c7565223a2237353735363633373238666234636161613161306261613935643862326563383632663736663733366562656663383064616331306666666361303731636165227d",
+      "wire": "0070344b1e9ae85ea6a6c0596c71e7a1aa74de9588c741e78f9a89a666d346512b0cea6132c5f05931f6a4d3eb0226bcafa19049ebc8a343cbfbe552c44bc0b3af76c815ea078791f0c2d8ee111eeb005e5e2b2bc127aafdb2872aeb20142a7f2c5513eaf6d76dd451da6771fccf87235853"
+    },
+    {
+      "from": "initiator",
+      "plain": "007b2274797065223a22706169724e6f6e6365222c",
+      "wire": "0025b5ce0b484de8423b86fd197bc7af11789caaca76fefb54aee11eab901547925ae3f310f2b7"
+    },
+    {
+      "from": "initiator",
+      "plain": "012276616c7565223a2233616637653966393730303430323939373266343166646262623734313166363938646131366437353636623238356435396662643437366361663537353237227d",
+      "wire": "005cbfec50bbd2aaa6a7de0f9f1f16b7e84e9e2afde799fc104de057514587357e75d9012f5f2e3ed3ff4818a04c3288826d29b3c17b759e8d14104b812fa5027b5358a5af3fabe8b91f2a283c3dfa408ad1b68d769bedd6a4fc673101ba"
+    },
+    {
+      "from": "initiator",
+      "plain": "02000102030405060708090a0b0c0d0e0f",
+      "wire": "0021710883f2ec58acc0c4f720fa8e739b22fd467208e93b538584ea79fa74c2f16c4c"
+    }
+  ],
+  "names": [
+    {
+      "in": "report.pdf",
+      "out": "report.pdf"
+    },
+    {
+      "in": "../../etc/passwd",
+      "out": "passwd"
+    },
+    {
+      "in": "C:\\Windows\\System32\\evil.dll",
+      "out": "evil.dll"
+    },
+    {
+      "in": "notes.txt:hidden",
+      "out": "notes.txt_hidden"
+    },
+    {
+      "in": "con.txt",
+      "out": "_con.txt"
+    },
+    {
+      "in": "COM1",
+      "out": "_COM1"
+    },
+    {
+      "in": "console.txt",
+      "out": "console.txt"
+    },
+    {
+      "in": "nul",
+      "out": "_nul"
+    },
+    {
+      "in": "trailing. . ",
+      "out": "trailing"
+    },
+    {
+      "in": "  two  words.txt",
+      "out": "two  words.txt"
+    },
+    {
+      "in": "a<b>c?.txt",
+      "out": "a_b_c_.txt"
+    },
+    {
+      "in": "..",
+      "out": "file"
+    },
+    {
+      "in": "",
+      "out": "file"
+    },
+    {
+      "in": "/",
+      "out": "file"
+    },
+    {
+      "in": ".zshrc",
+      "out": ".zshrc"
+    },
+    {
+      "in": "invoice\u202efdp.exe",
+      "out": "invoicefdp.exe"
+    },
+    {
+      "in": "line\nbreak.txt",
+      "out": "linebreak.txt"
+    },
+    {
+      "in": "Cafe\u0301.txt",
+      "out": "Caf\u00e9.txt"
+    },
+    {
+      "in": "laporan \ud83d\udcc4.docx",
+      "out": "laporan \ud83d\udcc4.docx"
+    },
+    {
+      "in": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf",
+      "out": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf"
+    },
+    {
+      "in": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9.txt",
+      "out": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9.txt"
+    },
+    {
+      "in": "a.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "out": "a.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "in": ".cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "out": ".ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ]
+}

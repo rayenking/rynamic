@@ -177,9 +177,10 @@ final class NotchModel: ObservableObject {
         let fsHide = isFullscreen && d.bool(forKey: "hideInFullscreen") && !menuBarRevealed
         if expanded { return !fsHide || d.bool(forKey: "notifInFullscreen") }
         // A call (ringing or in progress) is as important as a notification: it shows in
-        // fullscreen too, so it can be answered or ended without leaving the app.
+        // fullscreen too, so it can be answered or ended without leaving the app. So does
+        // somebody asking to send files.
         let a = ActivityCenter.shared
-        if fsHide && d.bool(forKey: "notifInFullscreen") && (a.incomingCall != nil || a.call != nil) { return true }
+        if fsHide && d.bool(forKey: "notifInFullscreen") && (a.incomingCall != nil || a.call != nil || a.transfer?.phase == .asking) { return true }
         return (hasNotch || d.bool(forKey: "showIdleIsland") || ActivityCenter.shared.hasActivity) && !fsHide
     }
 
@@ -308,9 +309,9 @@ final class NotchModel: ObservableObject {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
     }
 
-    /// Files dragged over the island: open the Shelf tab.
+    /// Files dragged over the island: open the Shelf tab, which also has the paired computers.
     func showShelfForDrop() {
-        guard IslandPage.shelf.isShown else { return }
+        guard IslandPage.shelf.isShown || Rynlink.shared.isOn else { return }
         hideWork?.cancel()
         tab = .shelf
         if mode != .history { mode = .history; haptic() }
@@ -332,9 +333,18 @@ final class NotchModel: ObservableObject {
         if mode != .history { mode = .history; haptic() }
     }
 
+    /// Somebody wants to send files. The pill asks; where there is no pill, the open island does.
+    func showTransferAsk() {
+        haptic()
+        guard hasNotch, mode == .idle else { return }
+        tab = openingTab
+        mode = .history
+    }
+
     func tapIsland() {
         switch mode {
         case .idle:
+            if !hasNotch, let t = Rynlink.shared.transfer, t.incoming, t.phase == .done { Rynlink.shared.reveal(); return }
             tab = openingTab
             mode = .history
             haptic()
@@ -565,6 +575,12 @@ struct NotchView: View {
             && activity.hud == nil && activity.flash == nil && !activity.openCodeAttention && activity.recordingStart == nil
     }
 
+    /// The pill asks whether to take files.
+    private var askPillOpen: Bool {
+        activity.transfer?.phase == .asking && activity.incomingCall == nil && activity.hud == nil && activity.flash == nil
+            && !activity.openCodeAttention && activity.recordingStart == nil && activity.call == nil
+    }
+
     private var width: CGFloat { width(for: model.mode) }
 
     private func width(for mode: IslandMode) -> CGFloat {
@@ -573,7 +589,8 @@ struct NotchView: View {
             guard activity.hasActivity, !model.hasNotch else { return model.notchSize.width + hoverGrowth * 2 }
             let want: CGFloat = activity.incomingCall != nil ? (model.hoverIdle ? 260 : 200) : activity.hud != nil ? 200 : activity.flash != nil ? flashPillWidth
                 : activity.openCodeAttention ? (model.hoverIdle && !OpenCodeClient.shared.permissions.isEmpty ? 400 : 280)
-                : activity.recordingStart != nil ? 220 : activity.call != nil ? CallPill.width(activity.call, hovered: callPillOpen) : activity.timerActive ? 170
+                : activity.recordingStart != nil ? 220 : activity.call != nil ? CallPill.width(activity.call, hovered: callPillOpen)
+                : activity.transfer != nil ? TransferPill.width(activity.transfer!, hovered: model.hoverIdle) : activity.timerActive ? 170
                 : activity.openCodeBusy ? (showsThinking ? 340 : openCodePillWidth)
                 : activity.quranActive ? QuranPill.width : 200
             return max(model.notchSize.width, want) + (activity.burst ? 100 : 0)
@@ -770,7 +787,7 @@ struct NotchView: View {
                 .padding(.horizontal, activity.burst ? 18 : (floating ? idleHeight / 2 : 11))
                 .frame(height: activity.burst ? idleHeight + 26 : idleHeight + (showsThinking ? OCThinking.extraHeight : 0)
                        + (activity.incomingCall != nil && model.hoverIdle ? IncomingCallPill.hoverExtraHeight : 0)
-                       + (callPillOpen ? CallPill.hoverExtraHeight : 0))
+                       + (callPillOpen ? CallPill.hoverExtraHeight : 0) + (askPillOpen ? TransferPill.askHeight : 0))
                 .background { pillWash }
         } else if !model.hasNotch {
             HStack(spacing: 7) {
@@ -802,6 +819,8 @@ struct NotchView: View {
                 FlashClock(flash: f) { FlashWash(scene: $0, tint: f.tint(fg: fg, bg: bg), bg: bg) }.id(f.id)
             } else if activity.openCodeAttention {
                 RingWash(tint: IslandColors.themed(Color(hex: "#FF9F0A"), on: bg), bg: bg, beats: 6)
+            } else if askPillOpen || (activity.transfer != nil && activity.recordingStart == nil && activity.call == nil) {
+                TransferWash(fg: fg, bg: bg)
             } else if look == .tiles {
                 // The icons and the second circle carry the color here.
                 EmptyView()
@@ -1005,6 +1024,7 @@ struct NotchView: View {
     /// Above the page in the newer looks: a new notification, a running timer or recording.
     @ViewBuilder private func extras(timerOnHome: Bool) -> some View {
         if updater.showsRow { UpdateRow(fg: fg, bg: bg).transition(.opacity) }
+        if activity.transfer != nil { TransferRow(fg: fg, bg: bg).transition(.opacity) }
         if let p = model.peek { peekRow(p).transition(.move(edge: .top).combined(with: .opacity)) }
         if activity.recordingStart != nil || (activity.timerActive && !(timerOnHome && model.tab == .home)) {
             ActivityCard(fg: fg).transition(.opacity)
@@ -1015,6 +1035,7 @@ struct NotchView: View {
         VStack(alignment: .leading, spacing: 8) {
             header
             if updater.showsRow, !controlsOpen { UpdateRow(fg: fg, bg: bg).transition(.opacity) }
+            if activity.transfer != nil, !controlsOpen { TransferRow(fg: fg, bg: bg).transition(.opacity) }
             if let p = model.peek, !controlsOpen {
                 peekRow(p).transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -1084,7 +1105,7 @@ struct NotchView: View {
             case .home:
                 HomeView(model: model, fg: fg, bg: bg).transition(NotchView.tabTransition)
             case .shelf:
-                ShelfView(fg: fg).transition(NotchView.tabTransition)
+                ShelfView(fg: fg) { model.collapse() }.transition(NotchView.tabTransition)
             case .calendar:
                 CalendarCard(fg: fg).padding(.vertical, 4).transition(NotchView.tabTransition)
             case .mirror:

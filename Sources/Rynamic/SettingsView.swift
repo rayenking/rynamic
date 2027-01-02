@@ -3,10 +3,10 @@ import ServiceManagement
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, look, profiles, alerts, media, quran, notifications, code, apps, about
+    case general, look, profiles, alerts, media, quran, sharing, notifications, code, apps, about
     var id: String { rawValue }
 
-    var title: String { self == .media ? "Music and calls" : rawValue.capitalized }
+    var title: String { self == .media ? "Music and calls" : self == .sharing ? "File sharing" : rawValue.capitalized }
 
     var symbol: String {
         switch self {
@@ -16,6 +16,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .alerts: return "bolt"
         case .media: return "music.note"
         case .quran: return "book"
+        case .sharing: return "arrow.up.arrow.down"
         case .notifications: return "bell"
         case .code: return "chevron.left.forwardslash.chevron.right"
         case .apps: return "square.grid.2x2"
@@ -33,6 +34,8 @@ struct SettingsView: View {
     @State var page = SettingsPage.look
     @State var preview = PreviewState.open
     static let size = NSSize(width: 780, height: 660)
+    /// Posted with a SettingsPage to open that page.
+    static let goTo = Notification.Name("dev.rynamic.settingsPage")
 
     var body: some View {
         HStack(spacing: 0) {
@@ -51,6 +54,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
+        .onReceive(NotificationCenter.default.publisher(for: Self.goTo)) { n in if let p = n.object as? SettingsPage { page = p } }
         .onChange(of: page) { _, p in
             switch p {
             case .look: preview = .open
@@ -94,6 +98,7 @@ struct SettingsView: View {
         case .notifications: NotificationsTab(onTest: onTest)
         case .apps: AppsTab()
         case .profiles: ProfilesTab()
+        case .sharing: RynlinkTab()
         case .about: AboutTab()
         default: IslandTab(page: page, preview: $preview, onAccessGranted: onAccessGranted).id(page)
         }

@@ -161,6 +161,8 @@ See what OpenCode or Claude Code is reading, editing or running, and answer when
 - **Mirror**: camera mirror that turns on while the tab is open.
 - **Shelf**: drop files on the island to hold them, drag them out later, or send them
   with AirDrop.
+- **File sharing** (off by default): drag files onto the island and drop them on a paired
+  computer's name, and they go straight there. See [Send files to another computer](#send-files-to-another-computer).
 - **Code**: chat with OpenCode (see below).
 - **Tools**: capture area or screen (save, copy to clipboard, or both), record the screen,
   screenshot toolbar, color picker, sleep display, Notification Center and a timer.
@@ -374,6 +376,7 @@ it on every build that isn't a release.
 | **Accessibility** | Reading and hiding system banners, Open and Reply, replacing the system HUD | For Instant mode |
 | **Calendars** | Showing events on the Calendar tab | Optional |
 | **Camera** | The Mirror tab | Optional |
+| **Local Network** | File sharing with your other computers | Optional |
 | **Screen Recording** | Screen recording from the Tools tab, and app icons for iPhone notifications | Optional |
 
 Grant them in **System Settings → Privacy & Security**, then reopen Rynamic.
@@ -406,6 +409,28 @@ Pick one mode:
   Rynamic cannot read the message. *When Unlocked* is fine while the Mac is unlocked.
 - **Summarize notifications** (Apple Intelligence) makes macOS wait about 1.8 seconds to
   summarize a notification before showing it. Turn it off for speed.
+
+## Send files to another computer
+
+Rynamic sends files directly to another Mac with Rynamic, without a server or an account.
+Windows support comes with [Rynbar](https://github.com/rayenking/rynbar), which is being built
+on the same [protocol](docs/rynlink.md).
+
+1. Switch it on in **Settings → File sharing** on both computers. macOS asks for access to the
+   local network the first time.
+2. Press **Pair a device** on both, pick the other computer on one of them, and check that both
+   show the same six digits.
+3. Drag files onto the island and drop them on the computer's name. The other side is asked
+   first, then the pill fills up as they arrive.
+
+Received files go to Downloads, or a folder you choose, and onto the Shelf. Nothing is
+overwritten, and nothing is opened by itself. If the connection drops, the transfer goes on from
+where it stopped. Computers that aren't on the same network can be reached over a VPN such as
+Tailscale: type the other computer's address when pairing, or later in Settings. Folders can't be sent yet.
+
+Everything is encrypted end to end (Noise XX with X25519 and ChaCha20-Poly1305), and only paired
+computers can offer files. Rynamic listens on the network only while
+this is on and a device is paired, or while the pairing screen is open.
 
 ## How it works
 

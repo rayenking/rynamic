@@ -38,6 +38,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Rynamic shows your upcoming events in the island.</string>
   <key>NSCameraUsageDescription</key><string>Rynamic shows a camera mirror in the island.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Rynamic finds your other computers and sends files straight to them.</string>
+  <key>NSBonjourServices</key><array><string>_rynlink._tcp</string></array>
 </dict></plist>
 PLIST
 # Tanda tangan: pakai sertifikat lokal kalau ada (identitas stabil -> izin Full Disk

@@ -76,6 +76,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppBridge.shared.onIncomingCall = { [weak self] client in self?.notch.model.makeRoomForCall(client: client) }
         AppBridge.shared.start()
 
+        let link = Rynlink.shared
+        link.onChange = { ActivityCenter.shared.transferChanged() }
+        link.onAsk = { [weak self] in self?.notch.model.showTransferAsk() }
+        link.onReceived = { urls in if IslandPage.shelf.isShown { ShelfStore.shared.add(urls) } }
+        RynlinkPages.open = { [weak self] in
+            self?.notch.model.collapse()
+            self?.openSettings()
+            DispatchQueue.main.async { NotificationCenter.default.post(name: SettingsView.goTo, object: SettingsPage.sharing) }
+        }
+
         watcher.onNew = { [weak self] items in self?.deliver(items) }
         bannerReader.onBanner = { [weak self] item in self?.deliver([item]) }
         bannerReader.onIcon = { [weak self] name, img in self?.notch.model.updateIcon(appName: name, img) }
@@ -130,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Turn the banner reader on / off per settings; keep retrying until permission is granted.
     /// Now Playing & HUD are turned on / off per settings.
     private func applyFeatureSettings() {
+        if !DemoMode.isOn { Rynlink.shared.setOn(UserDefaults.standard.bool(forKey: Rynlink.onKey)) }
         if UserDefaults.standard.bool(forKey: "nowPlaying") { NowPlaying.shared.start() } else { NowPlaying.shared.stop() }
         HUDMonitor.shared.apply()
     }

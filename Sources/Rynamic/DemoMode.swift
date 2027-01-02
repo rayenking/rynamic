@@ -8,7 +8,7 @@ import AppKit
 ///       $.NSDistributedNotificationCenter.defaultCenter
 ///         .postNotificationNameObjectUserInfoDeliverImmediately("dev.rynamic.demo", "open:home", $(), true)'
 ///
-/// Commands: update:<available|downloading|ready|failed|off|check|install>, seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, ocform[:off], timer:<seconds>, stoptimer, charging, flash:<kind>, volume, look:<name>, codelook:<bar|prompt>, song[:off],
+/// Commands: update:<available|downloading|ready|failed|off|check|install>, seed, backdrop:on|off, record:<path>:<seconds>:<width>:<height>, notify, detail, open:<tab>, close, ocform[:off], timer:<seconds>, stoptimer, charging, flash:<kind>, volume, files:<kind>, look:<name>, codelook:<bar|prompt>, song[:off],
 /// shoot:<path> (captures the island window; needs Screen Recording).
 enum DemoMode {
     static let isOn = CommandLine.arguments.contains("--demo")
@@ -65,6 +65,30 @@ enum DemoMode {
         w.contentView = v
         w.orderFrontRegardless()
         backdrop = w
+    }
+
+    /// files:<ask|asks|wait|send|lost|done|got|failed|devices|off>
+    private static func demoFiles(_ what: String) {
+        let pc = RynlinkDevice(key: String(repeating: "0a", count: 32), name: "Alex PC", platform: "windows")
+        let mac = RynlinkDevice(key: String(repeating: "0b", count: 32), name: "Studio Mac", platform: "macos")
+        let many = ["beach.jpg", "sunset.jpg", "notes.txt", "trip.mov", "map.pdf", "list.md", "song.m4a"]
+        func t(_ incoming: Bool, _ names: [String], _ total: Int64, _ share: Double, _ phase: Rynlink.Transfer.Phase, note: String? = nil) -> Rynlink.Transfer {
+            .init(id: what, peer: pc, incoming: incoming, names: names, total: total, moved: Int64(Double(total) * share), phase: phase, note: note)
+        }
+        let transfer: Rynlink.Transfer?
+        switch what {
+        case "ask": transfer = t(true, ["holiday-plan.pdf"], 2_482_133, 0, .asking)
+        case "asks": transfer = t(true, many, 184_000_000, 0, .asking)
+        case "wait": transfer = t(false, ["holiday-plan.pdf"], 2_482_133, 0, .waiting)
+        case "send": transfer = t(false, many, 184_000_000, 0.43, .moving)
+        case "lost": transfer = t(false, many, 184_000_000, 0.43, .reconnecting)
+        case "done": transfer = t(false, many, 184_000_000, 1, .done, note: "Photos was left out: folders can't be sent yet.")
+        case "got": transfer = t(true, ["holiday-plan.pdf"], 2_482_133, 1, .done)
+        case "failed": transfer = t(false, ["holiday-plan.pdf"], 2_482_133, 0, .failed("Couldn't reach Alex PC. Is it on and on the same network?"))
+        default: transfer = nil
+        }
+        Rynlink.shared.demo(devices: what == "off" ? [] : [pc, mac], transfer: transfer,
+                            nearby: [.init(id: pc.id, name: pc.name, platform: "windows", version: "1", endpoint: .hostPort(host: "192.168.1.30", port: 47610))])
     }
 
     private static func run(_ cmd: String, model: NotchModel) {
@@ -131,6 +155,8 @@ enum DemoMode {
             UserDefaults.standard.set(parts.count > 1 ? parts[1] : IslandLook.standard.rawValue, forKey: IslandLook.key)
         case "update":
             Updater.shared.demo(parts.count > 1 ? parts[1] : "off")
+        case "files":
+            demoFiles(parts.count > 1 ? parts[1] : "off")
         case "codelook":
             UserDefaults.standard.set(parts.count > 1 ? parts[1] : CodeLook.standard.rawValue, forKey: CodeLook.key)
         case "song":
