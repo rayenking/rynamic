@@ -50,7 +50,11 @@ final class RynlinkChannel: @unchecked Sendable {
                 wire += RynlinkChannel.frame(sealed)
             } while !rest.isEmpty
             clock.didSend()
-            try await RynlinkChannel.write(wire, to: connection)
+            // Handed over before anything is awaited: another send could get ahead otherwise, and the
+            // other side couldn't decrypt what follows.
+            let (sent, done) = AsyncThrowingStream<Never, Error>.makeStream()
+            connection.send(content: wire, completion: .contentProcessed { done.finish(throwing: $0 == nil ? nil : RynlinkError.lost) })
+            for try await _ in sent {}
         }
     }
 
